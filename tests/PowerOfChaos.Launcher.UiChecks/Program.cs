@@ -132,6 +132,32 @@ internal static class Program
             Find<Button>(dialog, "CancelButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitUntil(() => !window.OwnedWindows.Contains(dialog), "Invalid path dialog did not close.");
 
+            if (OperatingSystem.IsWindows()) Check("Add Game path offers Modded Joey and validates the selection with its data folder present", () =>
+            {
+                var edited = Path.Combine(runRoot, "synthetic edited Joey");
+                WriteGame(edited, "joey_pc.exe");
+                var bin = Path.Combine(edited, "data", "bin#");
+                Directory.CreateDirectory(bin);
+                File.WriteAllBytes(Path.Combine(bin, "card_id.bin"), [1]);
+                File.WriteAllBytes(Path.Combine(edited, "msacm32.dll"), [1]);
+                var editedDialog = OpenAddPath(window, flyout);
+                SubmitPath(editedDialog, edited);
+                var addModded = Find<Button>(editedDialog, "AddModdedJoeyButton");
+                WaitUntil(() => addModded.IsVisible && Find<TextBlock>(editedDialog, "ResultText").Text?.Contains("Keep the data folder",
+                    StringComparison.Ordinal) == true, "The direct scan did not offer the edited game.");
+                Require(addModded.IsDefault && !Find<Button>(editedDialog, "ScanButton").IsVisible, "The next dialog action was ambiguous.");
+                Find<TextBox>(editedDialog, "PathInput").Text = unrelated;
+                WaitUntil(() => !addModded.IsVisible, "A stale Modded Joey choice survived a path change.");
+                SubmitPath(editedDialog, edited);
+                WaitUntil(() => addModded.IsVisible, "The edited game was not offered again after rescanning.");
+                addModded.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitUntil(() => !window.OwnedWindows.Contains(editedDialog)
+                    && Find<TextBlock>(window, "StatusText").Text?.Contains("This Joey executable is unsupported", StringComparison.Ordinal) == true,
+                    "The new button did not reach the edited-game validator.");
+                Require(CardCount(window) == 0 && !Find<Border>(window, "ModdedJoeyGame").IsVisible
+                    && File.Exists(Path.Combine(bin, "card_id.bin")), "The invalid copy was added or its loose data was removed.");
+            });
+
             var parent = Path.Combine(runRoot, "synthetic installations");
             WriteGame(Nested(parent, "Yugi", 2), "yugi_pc.exe");
             WriteGame(Nested(parent, "Kaiba", 3), "kaiba_pc.exe");

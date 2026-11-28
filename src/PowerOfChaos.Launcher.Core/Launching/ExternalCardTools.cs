@@ -74,7 +74,7 @@ public static class ExternalCardTools
         return new GameInstallation("joey", executable, data, voice, root);
     }
 
-    internal static bool IsEditedJoey(GameInstallation game, string? editedFolder) =>
+    public static bool MatchesJoeyFolder(GameInstallation game, string? editedFolder) =>
         game.GameId == "joey" && editedFolder is not null && string.Equals(
             Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(editedFolder)),
             StringComparison.OrdinalIgnoreCase);

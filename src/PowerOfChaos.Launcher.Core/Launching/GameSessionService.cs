@@ -152,7 +152,7 @@ public sealed class GameSessionService : IAsyncDisposable
             }
             else
             {
-                if (ExternalCardTools.IsEditedJoey(installation, editedDirectory) || ExternalCardTools.HasEditedJoeyLayout(installation))
+                if (ExternalCardTools.MatchesJoeyFolder(installation, editedDirectory) || ExternalCardTools.HasEditedJoeyLayout(installation))
                     return new(false, "Use Play Modded Joey for the edited game folder.");
                 _ = LaunchPlan.Create(installation, launchSettings); // Validate installed files before cache work.
             }

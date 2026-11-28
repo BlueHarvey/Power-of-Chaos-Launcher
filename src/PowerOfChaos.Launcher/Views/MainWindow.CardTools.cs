@@ -81,27 +81,56 @@ public partial class MainWindow
                 Title = Texts.Translate("Choose edited Joey folder"), AllowMultiple = false
             });
             if (!CardToolsAvailable || folders.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
-            var edited = await ExternalCardTools.InspectJoeyAsync(path, _settings.Installations.ToArray());
-            if (!CardToolsAvailable) return;
-            _profiles.CheckModdedFolder(edited.DiscoveryRoot);
-            await SaveCardToolPathAsync(edited.DiscoveryRoot, editor: false);
+            await SaveCardToolPathAsync(path, editor: false);
         }
         catch (Exception error) when (IsProfileError(error)) { if (!_closed) Notice(error.Message); }
     }
 
-    private async Task SaveCardToolPathAsync(string path, bool editor)
+    private async Task<bool> SaveCardToolPathAsync(string path, bool editor)
     {
+        if (!CardToolsAvailable) return false;
         _savingMod = true;
         var previousPath = editor ? _settings.CardEditorPath : _settings.ModdedJoeyDirectory;
-        if (editor) _settings.CardEditorPath = path;
-        else _settings.ModdedJoeyDirectory = path;
+        var previousInstallations = _settings.Installations;
         RefreshModControls();
         try
         {
-            if (await SaveSettingsAsync())
-                Notice(editor ? "Card editor path saved." : "Edited Joey folder saved. Use Play Modded Joey in Games.");
-            else if (editor) _settings.CardEditorPath = previousPath;
-            else _settings.ModdedJoeyDirectory = previousPath;
+            if (editor) _settings.CardEditorPath = path;
+            else
+            {
+                // An exact Joey folder may have been added before its loose card data was in place.
+                var regularGames = previousInstallations.Where(game => !ExternalCardTools.MatchesJoeyFolder(game, path)).ToList();
+                var edited = await ExternalCardTools.InspectJoeyAsync(path, regularGames);
+                if (_closed) return false;
+                _profiles.CheckModdedFolder(edited.DiscoveryRoot);
+                _settings.ModdedJoeyDirectory = edited.DiscoveryRoot;
+                _settings.Installations = regularGames;
+            }
+
+            if (!await SaveSettingsAsync())
+            {
+                if (editor) _settings.CardEditorPath = previousPath;
+                else
+                {
+                    _settings.ModdedJoeyDirectory = previousPath;
+                    _settings.Installations = previousInstallations;
+                }
+                return false;
+            }
+            if (_closed) return false;
+            if (!editor && previousInstallations.Count != _settings.Installations.Count)
+            {
+                RenderLibrary();
+                RenderLocations();
+                await RefreshSessionsAsync();
+            }
+            if (!_closed) Notice(editor ? "Card editor path saved." : "Edited Joey folder saved. Use Play Modded Joey in Games.");
+            return true;
+        }
+        catch (Exception error) when (IsProfileError(error))
+        {
+            if (!_closed) Notice(error.Message);
+            return false;
         }
         finally
         {
@@ -142,6 +171,7 @@ public partial class MainWindow
                         FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                     HelpText("Choose your own editor executable in Mods. Open Card Editor starts it. Use the editor’s folder picker to open and save your unpacked card library."),
                     HelpText("Prepare a separate copy of the supported Joey the Passion game with your Toolset loader and edited data. Keep the original card slots in order and append new cards. Choose that folder in Mods."),
+                    HelpText("Keep the unpacked data folder beside joey_pc.exe. You can also choose the game folder in Add Game path and select Add as Modded Joey."),
                     HelpText("Open the edited game’s unpacked data folder in the editor and mark new cards as available in Joey before saving."),
                     HelpText("In Games, use Play Modded Joey. The first launch creates a Modded profile for collection progress and playtime. Close the game before switching profiles. Play a stock game once first to set up the shared save."),
                     HelpText("The Toolset manages custom cards. Saving quantities for newly added cards is experimental. Built-in launcher mods apply to the original games."),

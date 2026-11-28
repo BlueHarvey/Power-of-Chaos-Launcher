@@ -25,6 +25,7 @@ public sealed class GameDiscovery
     private static DiscoveryResult Scan(string root, DiscoveryOptions options, CancellationToken cancellationToken)
     {
         var games = new List<GameInstallation>();
+        var editedJoeyFolders = new List<string>();
         var warnings = new List<string>();
         var seenDirectories = new HashSet<string>(PathComparer);
         var seenExecutables = new HashSet<string>(PathComparer);
@@ -41,7 +42,10 @@ public sealed class GameDiscovery
 
         DiscoveryResult Result() => new(games.OrderBy(g => GameCatalog.Get(g.GameId).Order)
             .ThenBy(g => g.ExecutablePath, StringComparer.Ordinal).ToArray(), visited, skipped,
-            limitReached, warnings.ToArray());
+            limitReached, warnings.ToArray())
+        {
+            EditedJoeyFolders = editedJoeyFolders.ToArray()
+        };
 
         string selectedRoot;
         try
@@ -142,7 +146,11 @@ public sealed class GameDiscovery
                             continue;
                         }
                         var installation = new GameInstallation(game.Id, executable, data, voice, selectedRoot);
-                        if (ExternalCardTools.HasEditedJoeyLayout(installation)) continue;
+                        if (ExternalCardTools.HasEditedJoeyLayout(installation))
+                        {
+                            editedJoeyFolders.Add(current.Path);
+                            continue;
+                        }
                         if (seenExecutables.Add(executable)) games.Add(installation);
                     }
                     catch (Exception ex) when (IsFileSystemException(ex))

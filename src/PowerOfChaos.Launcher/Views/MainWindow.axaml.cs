@@ -297,6 +297,11 @@ public partial class MainWindow : Window
         if (result is null || _closed) return;
         await RefreshTemporaryCollectionAsync();
         if (_closed || _savingMod || _pendingLaunch || _busy || CollectionProfileBindsLocations()) return;
+        if (result.ModdedJoeyFolder is { } editedFolder)
+        {
+            if (await SaveCardToolPathAsync(editedFolder, editor: false) && !_closed) ShowPage("library");
+            return;
+        }
         foreach (var group in result.Result.Games.GroupBy(i => i.GameId))
         {
             if (_sessions.IsRunning(group.Key)) continue;
@@ -312,7 +317,10 @@ public partial class MainWindow : Window
         ShowPage("library");
         var count = result.Result.Games.Select(i => i.GameId).Distinct().Count();
         NoticeRendered(() => Texts.Format(count == 1 ? "{0} game found." : "{0} games found.", count)
-            + Texts.Translate(ScanFootnote(result.Result)) + (saved ? "" : Texts.Translate(" Settings could not be saved for next time.")));
+            + Texts.Translate(ScanFootnote(result.Result))
+            + (result.Result.EditedJoeyFolders.Count > 0 && OperatingSystem.IsWindows()
+                ? " " + Texts.Translate("Edited Joey also found. Select its exact folder to add it as Modded Joey.") : "")
+            + (saved ? "" : Texts.Translate(" Settings could not be saved for next time.")));
     }
 
     private async void Rescan_Click(object? sender, RoutedEventArgs e)

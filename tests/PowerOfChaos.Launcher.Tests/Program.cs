@@ -34,17 +34,22 @@ internal static class Program
                 Equal("wine", settings.WineExecutable, "default Wine command");
             });
 
-            await Run("stock discovery skips an edited Joey copy and finds the original folder", async () =>
+            await Run("discovery keeps an unpacked Joey folder separate and reports it to the add dialog", async () =>
             {
                 var root = fixtures.Folder("edited-joey-discovery");
                 var edited = fixtures.GameAt(Path.Combine(root, "a-edited"), "joey");
                 var original = fixtures.GameAt(Path.Combine(root, "b-original"), "joey");
                 var cardTable = Path.Combine(edited.DiscoveryRoot, "data", "bin#");
                 Directory.CreateDirectory(cardTable);
+                Directory.CreateDirectory(Path.Combine(original.DiscoveryRoot, "data"));
                 await File.WriteAllBytesAsync(Path.Combine(edited.DiscoveryRoot, "msacm32.dll"), [1]);
                 await File.WriteAllBytesAsync(Path.Combine(cardTable, "card_id.bin"), [1]);
                 var found = await new GameDiscovery().ScanAsync(root);
                 Equal(original.ExecutablePath, found.Games.Single().ExecutablePath, "ordinary Joey discovery");
+                Equal(edited.DiscoveryRoot, found.EditedJoeyFolders.Single(), "edited Joey found alongside regular games");
+                var direct = await new GameDiscovery().ScanAsync(edited.DiscoveryRoot);
+                Equal(0, direct.Games.Count, "edited path absent from the stock library");
+                Equal(edited.DiscoveryRoot, direct.EditedJoeyFolders.Single(), "edited Joey found from its own folder");
             });
 
             await Run("settings survive store recreation with paths and preferences", async () =>

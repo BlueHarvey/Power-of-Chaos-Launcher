@@ -15,7 +15,10 @@ public static class GameCatalog
 
 public sealed record GameInstallation(string GameId, string ExecutablePath, string DataPath, string VoicePath, string DiscoveryRoot);
 public sealed record DiscoveryOptions(int MaxDepth = 6, int MaxDirectories = 10000);
-public sealed record DiscoveryResult(IReadOnlyList<GameInstallation> Games, int DirectoriesVisited, int SkippedDirectories, bool LimitReached, IReadOnlyList<string> Warnings);
+public sealed record DiscoveryResult(IReadOnlyList<GameInstallation> Games, int DirectoriesVisited, int SkippedDirectories, bool LimitReached, IReadOnlyList<string> Warnings)
+{
+    public IReadOnlyList<string> EditedJoeyFolders { get; init; } = [];
+}
 
 public sealed class LauncherSettings
 {

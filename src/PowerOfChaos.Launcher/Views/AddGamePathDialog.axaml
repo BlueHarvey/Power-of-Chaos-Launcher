@@ -12,6 +12,7 @@
     <TextBlock x:Name="ResultText" Grid.Row="3" Text="{loc:Tr Text='The launcher checks for the game executable and its data archives.'}" Classes="quiet" TextWrapping="Wrap" LineHeight="22" AutomationProperties.Name="{loc:Tr Text='Discovery result'}" />
     <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
       <Button x:Name="CancelButton" Content="{loc:Tr Text='Cancel'}" Classes="secondary" Click="Cancel_Click" />
+      <Button x:Name="AddModdedJoeyButton" Content="{loc:Tr Text='Add as Modded Joey'}" Classes="primary" IsVisible="False" Click="AddModdedJoey_Click" />
       <Button x:Name="ScanButton" Content="{loc:Tr Text='Find games'}" Classes="primary" IsEnabled="False" IsDefault="True" Click="Scan_Click" AutomationProperties.Name="{loc:Tr Text='Find games'}" />
     </StackPanel>
   </Grid>

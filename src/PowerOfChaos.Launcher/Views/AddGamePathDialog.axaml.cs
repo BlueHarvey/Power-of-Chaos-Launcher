@@ -8,20 +8,27 @@ using PowerOfChaos.Launcher.Core.Localization;
 
 namespace PowerOfChaos.Launcher.Views;
 
-public sealed record AddPathResult(string Root, DiscoveryResult Result);
+public sealed record AddPathResult(string Root, DiscoveryResult Result, string? ModdedJoeyFolder = null);
 
 public partial class AddGamePathDialog : Window
 {
     private CancellationTokenSource? _cancellation;
     private bool _scanning;
     private bool _closed;
+    private AddPathResult? _pendingModdedJoey;
     private IDisposable? _resultBinding;
     private IDisposable? _cancelBinding;
 
     public AddGamePathDialog()
     {
         InitializeComponent();
-        PathInput.TextChanged += (_, _) => ScanButton.IsEnabled = !_scanning && !string.IsNullOrWhiteSpace(PathInput.Text);
+        PathInput.TextChanged += (_, _) =>
+        {
+            if (_pendingModdedJoey is not null)
+                ShowResult("The launcher checks for the game executable and its data archives.");
+            ClearModdedJoeyChoice();
+            ScanButton.IsEnabled = !_scanning && !string.IsNullOrWhiteSpace(PathInput.Text);
+        };
         Closed += (_, _) =>
         {
             _closed = true; _cancellation?.Cancel();
@@ -51,6 +58,7 @@ public partial class AddGamePathDialog : Window
     private async void Scan_Click(object? sender, RoutedEventArgs e)
     {
         if (_scanning || string.IsNullOrWhiteSpace(PathInput.Text)) return;
+        ClearModdedJoeyChoice();
         var root = PathInput.Text.Trim().Trim('"');
         _scanning = true; _cancellation = new CancellationTokenSource();
         ScanButton.IsEnabled = false; PathInput.IsEnabled = false; ScanProgress.IsVisible = true;
@@ -63,6 +71,24 @@ public partial class AddGamePathDialog : Window
             {
                 var normalized = result.Games[0].DiscoveryRoot;
                 Close(new AddPathResult(normalized, result));
+                return;
+            }
+            if (result.EditedJoeyFolders.Count > 0)
+            {
+                if (!OperatingSystem.IsWindows())
+                    ShowResult("Edited Joey found. Modded Joey is available on Windows.");
+                else if (result.EditedJoeyFolders.Count > 1)
+                    ShowResult("More than one edited Joey folder was found. Choose the exact game folder.");
+                else
+                {
+                    var folder = result.EditedJoeyFolders[0];
+                    _pendingModdedJoey = new AddPathResult(folder, result, folder);
+                    AddModdedJoeyButton.IsVisible = true;
+                    AddModdedJoeyButton.IsDefault = true;
+                    ScanButton.IsVisible = false;
+                    ScanButton.IsDefault = false;
+                    ShowResult("Edited Joey found. Keep the data folder to use its cards, pictures, and mods.");
+                }
                 return;
             }
             ShowResult(result.LimitReached
@@ -83,6 +109,20 @@ public partial class AddGamePathDialog : Window
                 SetCancelText("Cancel"); ScanButton.IsEnabled = !string.IsNullOrWhiteSpace(PathInput.Text);
             }
         }
+    }
+
+    private void ClearModdedJoeyChoice()
+    {
+        _pendingModdedJoey = null;
+        AddModdedJoeyButton.IsVisible = false;
+        AddModdedJoeyButton.IsDefault = false;
+        ScanButton.IsVisible = true;
+        ScanButton.IsDefault = true;
+    }
+
+    private void AddModdedJoey_Click(object? sender, RoutedEventArgs e)
+    {
+        if (!_scanning && _pendingModdedJoey is { } result) Close(result);
     }
 
     private void ShowResult(string english)
