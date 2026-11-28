@@ -24,9 +24,7 @@ public static class LaunchPlan
             || !string.Equals(Path.GetFileName(preparedExecutable), definition.ExecutableName, StringComparison.OrdinalIgnoreCase))
             throw new FileNotFoundException("The prepared game executable is missing or invalid.");
         var displayComponent = settings.RestoreOriginalAspectRatio || settings.HdCardArtwork || settings.PlayWindowed;
-        if (!displayComponent && Directory.EnumerateFiles(Path.GetDirectoryName(preparedExecutable)!)
-            .Any(path => Path.GetFileName(path).Equals("ddraw.dll", StringComparison.OrdinalIgnoreCase)
-                || Path.GetFileName(path).Equals("winmm.dll", StringComparison.OrdinalIgnoreCase)))
+        if (!displayComponent && HasDisplayProxy(Path.GetDirectoryName(preparedExecutable)!))
             throw new InvalidDataException("The selected launch directory contains display proxy DLLs. Choose the original installation, or enable Restore Original Aspect Ratio.");
         // A private launch copy may only have the gameplay component beside it when a mod asks for it.
         // The installation itself is the user's: a library of that name there is theirs and is left alone.
@@ -64,6 +62,24 @@ public static class LaunchPlan
             result.ArgumentList.Add(preparedExecutable);
         }
         if (settings.SpeedyMode) result.ArgumentList.Add("-speedy");
+        return result;
+    }
+
+    internal static bool HasDisplayProxy(string directory) => Directory.EnumerateFiles(directory)
+        .Any(path => Path.GetFileName(path).Equals("ddraw.dll", StringComparison.OrdinalIgnoreCase)
+            || Path.GetFileName(path).Equals("winmm.dll", StringComparison.OrdinalIgnoreCase));
+
+    internal static ProcessStartInfo CreateEditedJoey(GameInstallation installation, string executable, bool speedy)
+    {
+        var workingDirectory = Path.GetDirectoryName(installation.ExecutablePath)!;
+        ValidateWindowsPaths(executable, workingDirectory);
+        var preparedDirectory = Path.GetDirectoryName(executable)!;
+        if (!string.Equals(executable, installation.ExecutablePath, StringComparison.OrdinalIgnoreCase)
+            && (!File.Exists(Path.Combine(preparedDirectory, ExternalCardTools.LoaderFileName))
+                || HasDisplayProxy(preparedDirectory)))
+            throw new InvalidDataException("The private Modded Joey launch files are incomplete or contain an unexpected display component.");
+        var result = new ProcessStartInfo { FileName = executable, WorkingDirectory = workingDirectory, UseShellExecute = false };
+        if (speedy) result.ArgumentList.Add("-speedy");
         return result;
     }
 

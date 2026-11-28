@@ -7,9 +7,13 @@ using PowerOfChaos.Launcher.Core.Storage;
 
 namespace PowerOfChaos.Launcher.Core.Launching;
 
+internal sealed record EditedJoeyLoader(byte[] Bytes, string Sha256);
+
 /// <summary>Launches user-provided tools and validates a separate Joey installation without changing its files.</summary>
 public static class ExternalCardTools
 {
+    internal const string LoaderFileName = "msacm32.dll";
+
     public static ProcessStartInfo EditorPlan(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)
@@ -42,7 +46,7 @@ public static class ExternalCardTools
                 throw new InvalidDataException("This Joey executable is unsupported by the Modded Joey integration.");
         }
         // The loader is supplied by the user and loaded by the game from this same folder.
-        using (ReadPe(Path.Combine(root, "msacm32.dll"), isDll: true, x86: true)) { }
+        using (ReadPe(Path.Combine(root, LoaderFileName), isDll: true, x86: true)) { }
         TemporaryCollectionService.RequireOrdinary(data);
         TemporaryCollectionService.RequireOrdinary(voice);
         if (!File.Exists(voice)) throw new InvalidDataException("The edited Joey folder needs its original voice.dat file.");
@@ -74,6 +78,27 @@ public static class ExternalCardTools
         return new GameInstallation("joey", executable, data, voice, root);
     }
 
+    // These loaders use relative paths for mods and patches, so reuse the selected working directory.
+    // A different loader can still run directly from the user's installation.
+    internal static async Task<EditedJoeyLoader?> ReadEditedJoeyLoaderAsync(GameInstallation game, CancellationToken token)
+    {
+        var source = Path.Combine(Path.GetDirectoryName(game.ExecutablePath)!, LoaderFileName);
+        using var stream = ReadPe(source, isDll: true, x86: true);
+        if (stream.Length is not (182784 or 297472)) return null;
+        var bytes = new byte[(int)stream.Length];
+        await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        var sha256 = Convert.ToHexString(SHA256.HashData(bytes));
+        return sha256 is
+            "B61A1AF11F5C30878A84CBCA89495E57BE9F7CB42CFD11D9C2A1ED0895698031" or // Toolset v1.3.0
+            "0E8A81EAD9568407C04465B5EB11561EFBA1C8FB217886FDF59D3486AF628438"    // inspected expanded pool
+            ? new EditedJoeyLoader(bytes, sha256) : null;
+    }
+
+    // Moving the executable changes Windows' DLL search order. Preserve other application-local DLLs by launching directly.
+    internal static bool HasOtherLaunchDlls(string directory) => Directory.EnumerateFiles(directory)
+        .Any(path => Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileName(path).Equals(LoaderFileName, StringComparison.OrdinalIgnoreCase));
+
     public static bool MatchesJoeyFolder(GameInstallation game, string? editedFolder) =>
         game.GameId == "joey" && editedFolder is not null && string.Equals(
             Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(editedFolder)),
@@ -83,7 +108,7 @@ public static class ExternalCardTools
     {
         if (game.GameId != "joey") return false;
         var folder = Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!;
-        if (!File.Exists(Path.Combine(folder, "msacm32.dll"))) return false;
+        if (!File.Exists(Path.Combine(folder, LoaderFileName))) return false;
         var unpacked = Path.Combine(folder, "data");
         var bin = Path.Combine(unpacked, "bin#");
         foreach (var directory in new[] { unpacked, bin })

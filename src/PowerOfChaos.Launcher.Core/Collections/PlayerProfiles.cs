@@ -6,7 +6,6 @@ namespace PowerOfChaos.Launcher.Core.Collections;
 public sealed record PlayerProfile(string Id, string Name)
 {
     public bool IsBase => Id == PlayerProfiles.BaseId;
-    public bool IsModded => Id == PlayerProfiles.ModdedId;
 }
 
 public sealed record PlayerProfileSelection(string ActiveId, IReadOnlyList<PlayerProfile> Profiles)
@@ -19,7 +18,8 @@ public sealed class PlayerProfiles
 {
     public const int MaximumProfiles = 5;
     public const string BaseId = "player";
-    public const string ModdedId = "modded";
+    // Keep the legacy directory and journal path so existing Modded Joey saves and playtime carry forward.
+    internal const string ModdedId = "modded";
     public const int MaximumNameLength = 32;
     private const int MaximumMetadataBytes = 16384;
     private const string ModdedSaveReviewMessage =
@@ -51,18 +51,10 @@ public sealed class PlayerProfiles
 
     public PlayerProfileSelection Read()
     {
-        var stock = ReadStock();
-        var modded = ReadModded();
-        return modded is null ? stock : new PlayerProfileSelection(modded.Active ? ModdedId : stock.ActiveId,
-            [.. stock.Profiles, new(ModdedId, modded.Name)]);
-    }
-
-    private PlayerProfileSelection ReadStock()
-    {
         var state = ReadMetadataIfPresent<PlayerProfileSelection>(CatalogPath);
         if (state is null) return new(BaseId, [new(BaseId, "Player")]);
         var entries = state.Profiles;
-        if (entries is null || entries.Count is < 1 or > MaximumProfiles || entries.Any(p => p is null || !ValidId(p.Id) || p.IsModded
+        if (entries is null || entries.Count is < 1 or > MaximumProfiles || entries.Any(p => p is null || !ValidId(p.Id) || p.Id == ModdedId
                 || p.Name is not { Length: > 0 and <= MaximumNameLength } || p.Name != p.Name.Trim() || p.Name.Any(char.IsControl))
             || entries.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != entries.Count
             || entries.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Count
@@ -78,8 +70,7 @@ public sealed class PlayerProfiles
         if (state.Profiles.Count >= MaximumProfiles) throw new InvalidOperationException("You can have up to five profiles.");
         RequireTemporaryOff();
         var profile = new PlayerProfile(Guid.NewGuid().ToString("N"), ValidateName(name, state));
-        WriteMetadata(CatalogPath, new PlayerProfileSelection(profile.Id, [.. ReadStock().Profiles, profile]));
-        DeactivateModded();
+        WriteMetadata(CatalogPath, new PlayerProfileSelection(profile.Id, [.. state.Profiles, profile]));
     }
 
     public void Select(string id)
@@ -89,16 +80,7 @@ public sealed class PlayerProfiles
         if (state.ActiveId == id) return;
         if (!state.Profiles.Any(p => p.Id == id)) throw new InvalidOperationException("This profile no longer exists.");
         RequireTemporaryOff();
-        if (id == ModdedId)
-        {
-            var modded = ReadModded() ?? throw new InvalidOperationException("This profile no longer exists.");
-            WriteMetadata(ModdedFolderPath, modded with { Active = true });
-        }
-        else
-        {
-            WriteMetadata(CatalogPath, ReadStock() with { ActiveId = id });
-            DeactivateModded();
-        }
+        WriteMetadata(CatalogPath, state with { ActiveId = id });
     }
 
     public void Rename(string id, string name)
@@ -107,16 +89,9 @@ public sealed class PlayerProfiles
         var state = Read();
         if (!state.Profiles.Any(p => p.Id == id)) throw new InvalidOperationException("This profile no longer exists.");
         var updated = ValidateName(name, state, id);
-        if (id == ModdedId)
+        WriteMetadata(CatalogPath, state with
         {
-            var modded = ReadModded() ?? throw new InvalidOperationException("This profile no longer exists.");
-            WriteMetadata(ModdedFolderPath, modded with { Name = updated });
-            return;
-        }
-        var stock = ReadStock();
-        WriteMetadata(CatalogPath, stock with
-        {
-            Profiles = stock.Profiles.Select(p => p.Id == id ? p with { Name = updated } : p).ToArray()
+            Profiles = state.Profiles.Select(p => p.Id == id ? p with { Name = updated } : p).ToArray()
         });
     }
 
@@ -126,21 +101,16 @@ public sealed class PlayerProfiles
         var state = Read();
         if (!state.Profiles.Any(p => p.Id == id)) throw new InvalidOperationException("This profile no longer exists.");
         RequireTemporaryOff();
-        var stock = ReadStock();
-        var remaining = stock.Profiles.Where(p => p.Id != id).ToArray();
+        var remaining = state.Profiles.Where(p => p.Id != id).ToArray();
         if (remaining.Length == 0) throw new InvalidOperationException("Keep at least one regular profile.");
         var paths = id switch
         {
             BaseId => new[] { PlaytimePath(id) },
-            ModdedId => new[] { SavePath(id), PlaytimePath(id), ModdedReviewPath, ModdedFolderPath },
             _ => new[] { SavePath(id), PlaytimePath(id) }
         };
         foreach (var path in paths) TemporaryCollectionService.RequireOrdinary(path, mayNotExist: true);
-        if (id != ModdedId)
-        {
-            var fallback = remaining.FirstOrDefault(p => p.IsBase) ?? remaining[0];
-            WriteMetadata(CatalogPath, new PlayerProfileSelection(stock.ActiveId == id ? fallback.Id : stock.ActiveId, remaining));
-        }
+        var fallback = remaining.FirstOrDefault(p => p.IsBase) ?? remaining[0];
+        WriteMetadata(CatalogPath, new PlayerProfileSelection(state.ActiveId == id ? fallback.Id : state.ActiveId, remaining));
         foreach (var path in paths)
         {
             if (File.Exists(path)) File.Delete(path);
@@ -150,13 +120,6 @@ public sealed class PlayerProfiles
     public Task<CollectionSnapshot> ReadCollectionAsync(string profileId, IReadOnlyList<GameInstallation> games,
         string? manualSave, CancellationToken token = default)
     {
-        if (profileId == ModdedId)
-        {
-            const string message = "Custom card counts are unavailable in the launcher.";
-            var rows = GameCatalog.All.Select(game => new GameCollectionProgress(game.Id,
-                CollectionSnapshot.TotalFor(game.Id), null, message)).ToArray();
-            return Task.FromResult(new CollectionSnapshot(rows, null, message));
-        }
         var mounted = ReadJournal();
         if (profileId == BaseId)
             return _collections.ReadAsync(games, mounted is not null && (manualSave is null || PathsEqual(manualSave, mounted.Target))
@@ -171,7 +134,6 @@ public sealed class PlayerProfiles
     {
         using var gate = OpenForChange();
         if (!Read().Profiles.Any(p => p.Id == profileId)) throw new InvalidOperationException("This profile no longer exists.");
-        if (profileId == ModdedId) throw new InvalidOperationException("Card reset is available for regular profiles only.");
         RequireTemporaryOff();
         var target = _collections.ResolveActiveSave(games);
         if (profileId == BaseId && !string.IsNullOrWhiteSpace(manualSave) && !PathsEqual(Path.GetFullPath(manualSave), target))
@@ -197,36 +159,46 @@ public sealed class PlayerProfiles
 
     public void CheckModdedFolder(string folder)
     {
-        var bound = ReadModded();
-        if (bound is not null && !PathsEqual(bound.Folder, folder))
-            throw new InvalidOperationException("The Modded profile belongs to another Joey folder. Select that folder to keep using its save.");
+        if (ReadModded() is { } bound) RequireBoundModdedFolder(bound, folder);
+    }
+
+    public bool ModdedJoeySaveNeedsReview => File.Exists(ModdedReviewPath);
+
+    public void RetryModdedJoeySave(string folder)
+    {
+        using var gate = OpenForChange();
+        RequireTemporaryOff();
+        if (ReadMetadataIfPresent<ModdedSaveIssue>(ModdedReviewPath) is not { } issue) return;
+        var bound = ReadModded() ?? throw new InvalidDataException("The Modded profile’s Joey folder could not be verified.");
+        RequireBoundModdedFolder(bound, folder);
+        if (!Guid.TryParseExact(issue.Generation, "N", out var generation))
+            throw new InvalidDataException("The profile recovery data could not be verified.");
+        var archive = Path.Combine(Folder(ModdedId), $"reviewed-{generation:N}.json");
+        TemporaryCollectionService.RequireOrdinary(archive, mayNotExist: true);
+        File.Move(ModdedReviewPath, archive);
+    }
+
+    private static void RequireBoundModdedFolder(ModdedInstallation bound, string folder)
+    {
+        if (!PathsEqual(bound.Folder, folder))
+            throw new InvalidOperationException("Your Modded Joey save belongs to another Joey folder. Select that folder to keep using it.");
     }
 
     /// <summary>Call under the shared game lease after the edited folder has passed validation.</summary>
-    internal string SelectModded(string folder, IReadOnlyList<GameInstallation> games)
+    internal void BindModdedJoey(string folder, IReadOnlyList<GameInstallation> games)
     {
         RequireTemporaryOff();
         if (ReadMetadataIfPresent<ModdedSaveIssue>(ModdedReviewPath) is not null)
             throw new InvalidOperationException(ModdedSaveReviewMessage);
         _ = _collections.ResolveModdedSave(games);
-        var bound = ReadModded();
-        if (bound is not null)
+        if (ReadModded() is { } bound)
         {
-            CheckModdedFolder(folder);
-            if (!bound.Active) WriteMetadata(ModdedFolderPath, bound with { Active = true });
+            RequireBoundModdedFolder(bound, folder);
+            return;
         }
-        else
-        {
-            var stock = ReadStock();
-            if (stock.Profiles.Count >= MaximumProfiles) throw new InvalidOperationException("You can have up to five profiles.");
-            if (File.Exists(SavePath(ModdedId)) || File.Exists(PlaytimePath(ModdedId)))
-                throw new InvalidDataException("The previous Modded save still exists without a verified Joey folder.");
-            var name = Enumerable.Range(1, MaximumProfiles)
-                .Select(number => number == 1 ? "Modded" : $"Modded {number}")
-                .First(candidate => stock.Profiles.All(profile => !profile.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)));
-            WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, name, Active: true));
-        }
-        return ModdedId;
+        if (File.Exists(SavePath(ModdedId)) || File.Exists(PlaytimePath(ModdedId)))
+            throw new InvalidDataException("The previous Modded save still exists without a verified Joey folder.");
+        WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, "Modded", Active: false));
     }
 
     private ModdedInstallation? ReadModded()
@@ -238,16 +210,16 @@ public sealed class PlayerProfiles
         return profile;
     }
 
-    private void DeactivateModded()
-    {
-        if (ReadModded() is { Active: true } profile) WriteMetadata(ModdedFolderPath, profile with { Active = false });
-    }
-
     /// <summary>Call after acquiring the shared game lease, before invoking the runner.</summary>
     internal void Mount(string profileId, GameInstallation game, IReadOnlyList<GameInstallation> games, CancellationToken token)
     {
         Recover(games);
-        if (!Read().Profiles.Any(p => p.Id == profileId)) throw new InvalidOperationException("This profile no longer exists.");
+        if (profileId == ModdedId)
+        {
+            if (game.GameId != "joey") throw new InvalidOperationException("The Modded Joey save can only be used with Joey.");
+            BindModdedJoey(Path.GetDirectoryName(game.ExecutablePath)!, games);
+        }
+        else if (!Read().Profiles.Any(p => p.Id == profileId)) throw new InvalidOperationException("This profile no longer exists.");
         if (profileId == BaseId) return;
         if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Separate game profiles are currently supported on Windows.");
         RequireTemporaryOff();

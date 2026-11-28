@@ -175,7 +175,7 @@ public partial class MainWindow : Window
             if (installed is not null)
             {
                 var card = new GameCardViewModel(installed);
-                card.SetLaunchPending(StockLaunchBlocked);
+                card.SetLaunchPending(LaunchBlocked);
                 _cards.Add(card);
             }
         }
@@ -377,7 +377,7 @@ public partial class MainWindow : Window
 
     private async void PlayGame_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: GameInstallation installation } || StockLaunchBlocked) return;
+        if (sender is not Button { Tag: GameInstallation installation } || LaunchBlocked) return;
         await LaunchGameAsync(installation);
     }
 
@@ -404,8 +404,12 @@ public partial class MainWindow : Window
             if (!result.Success) { Notice(result.Error ?? "The game could not be started."); return; }
             await RefreshSessionsAsync();
             var hasWarning = ShowSessionWarning();
-            if (!hasWarning) NoticeFormat("{0} is running. Playtime tracking is active.", title);
-            if (_settings.MinimizeOnLaunch && !hasWarning) WindowState = WindowState.Minimized;
+            if (!hasWarning)
+            {
+                if (result.Notice is { } notice) Notice(notice);
+                else NoticeFormat("{0} is running. Playtime tracking is active.", title);
+            }
+            if (_settings.MinimizeOnLaunch && !hasWarning && result.Notice is null) WindowState = WindowState.Minimized;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -462,16 +466,17 @@ public partial class MainWindow : Window
 
     private async Task RefreshSessionsAsync()
     {
-        var profile = _profileSelection.ActiveId;
+        var selection = _profileSelection;
+        var profile = selection.ActiveId;
         var totals = await _sessions.GetPlaytimeSecondsAsync(profile);
-        if (_closed || profile != _profileSelection.ActiveId) return;
-        var anyRunning = GameCatalog.All.Any(g => _sessions.IsRunning(g.Id));
-        ModdedJoeyPlaytime.Text = FormatProfileTime(totals.GetValueOrDefault("joey"));
+        var moddedTime = _settings.ModdedJoeyDirectory is null ? 0 : await _sessions.GetModdedJoeyPlaytimeSecondsAsync();
+        if (_closed || !ReferenceEquals(selection, _profileSelection)) return;
+        ModdedJoeyPlaytime.Text = Texts.Format("Playtime: {0}", FormatProfileTime(moddedTime));
         foreach (var card in _cards)
         {
-            var running = _sessions.IsRunning(card.Installation.GameId);
-            card.Refresh(totals.GetValueOrDefault(card.Installation.GameId), running, anyRunning && !running);
-            card.SetLaunchPending(StockLaunchBlocked);
+            var running = !_sessions.IsModdedJoeyRunning && _sessions.IsRunning(card.Installation.GameId);
+            card.Refresh(totals.GetValueOrDefault(card.Installation.GameId), running, _sessions.AnyRunning && !running);
+            card.SetLaunchPending(LaunchBlocked);
         }
     }
 
@@ -525,11 +530,10 @@ public partial class MainWindow : Window
         RenderTemporaryCollectionStatus();
         RefreshProfileControls();
         RefreshCardToolsControls();
-        foreach (var card in _cards) card.SetLaunchPending(StockLaunchBlocked);
+        foreach (var card in _cards) card.SetLaunchPending(LaunchBlocked);
     }
 
     private bool LaunchBlocked => !_settingsReady || !_profilesReadable || _savingMod || _pendingLaunch || _temporaryState.RecoveryRequired;
-    private bool StockLaunchBlocked => LaunchBlocked || _profileSelection.Active.IsModded;
 
     private bool CollectionProfileBindsLocations()
     {
@@ -874,6 +878,7 @@ public partial class MainWindow : Window
         CollectionStatus.Text = Texts.Translate(_collectionStatusEnglish);
         CollectionSaveSource.Content = _collectionSaveName ?? Texts.Translate("Automatic location");
         RenderLocations();
+        if (_settingsReady && _profilesReadable) _ = RefreshSessionsAsync();
         _ = RefreshProfileStatsAsync();
     }
 
@@ -884,7 +889,11 @@ public partial class MainWindow : Window
         var copied = await ClipboardText.TryCopyAsync(this, message);
         if (!_closed && StatusText.Text == message) SetCopyCaption(copied ? "Copied" : "Select text");
     }
-    private void Library_Click(object? sender, RoutedEventArgs e) => ShowPage("library");
+    private async void Library_Click(object? sender, RoutedEventArgs e)
+    {
+        ShowPage("library");
+        if (_settingsReady && _profilesReadable && !_closed) await RefreshSessionsAsync();
+    }
     private async void Mods_Click(object? sender, RoutedEventArgs e)
     {
         ShowPage("mods");

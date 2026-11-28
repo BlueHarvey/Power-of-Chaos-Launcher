@@ -789,39 +789,84 @@ internal static class Program
                 var help = window.OwnedWindows.Single(child => child.Title == "Card editor and Modded Joey help");
                 var paragraphs = help.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text ?? "").ToArray();
                 Require(paragraphs.Any(text => text.Contains("folder picker", StringComparison.Ordinal))
-                    && paragraphs.Any(text => text.Contains("Modded profile", StringComparison.Ordinal)),
+                    && paragraphs.Any(text => text.Contains("its own save and playtime", StringComparison.Ordinal)),
                     "The help did not explain setup or save separation.");
                 help.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Close"))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 WaitUntil(() => !window.OwnedWindows.Contains(help), "Card tools Help did not close.");
             });
 
-            if (OperatingSystem.IsWindows()) Check("The active Modded profile has a badge and stock play and collection controls are unavailable", () =>
+            if (OperatingSystem.IsWindows()) Check("Modded Joey keeps its playtime and settings on its own game card without taking over profiles", () =>
             {
-                var modded = Path.Combine(data, "profiles", PlayerProfiles.ModdedId);
+                var modded = Path.Combine(data, "profiles", "modded");
                 Directory.CreateDirectory(modded);
                 var metadata = Path.Combine(modded, "installation.json");
+                var moddedPlaytime = Path.Combine(modded, "playtime.json");
+                var saveReview = Path.Combine(modded, "save-review.json");
+                var generation = Guid.NewGuid().ToString("N");
+                var archivedReview = Path.Combine(modded, $"reviewed-{generation}.json");
+                var settingsPath = Path.Combine(data, "launcher-settings.json");
+                var originalSettings = File.ReadAllBytes(settingsPath);
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var settings = (LauncherSettings)typeof(MainWindow).GetField("_settings", flags)!.GetValue(window)!;
+                var refresh = typeof(MainWindow).GetMethod("RefreshModControls", flags)!;
                 try
                 {
                     File.WriteAllText(metadata, JsonSerializer.Serialize(new { Folder = modded, Name = "Custom Cards", Active = true }));
+                    File.WriteAllText(moddedPlaytime, """{"Totals":{"joey":7440}}""");
+                    settings.ModdedJoeyDirectory = modded;
+                    settings.ModdedJoeyMods = new(false, true, false);
+                    refresh.Invoke(window, null);
                     Find<Button>(window, "ProfileNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    WaitUntil(() => Find<Border>(window, "ActiveModdedBadge").IsEffectivelyVisible
-                        && Find<TextBlock>(window, "ProfileUniqueCards").Text == "Custom pool", "The Modded profile did not show its badge and collection status.");
-                    Require(Find<TextBlock>(window, "ActiveProfileName").Text == "Custom Cards", "The badge replaced the profile name.");
-                    Capture(window, "modded-profile.png");
+                    WaitUntil(() => Find<TextBlock>(window, "AllProfilesTotalPlaytime").Text == "0h 07m",
+                        "Modded Joey time was included in regular profile totals.");
+                    Require(Find<TextBlock>(window, "ActiveProfileName").Text == "Runner"
+                        && Find<ComboBox>(window, "ProfileSelector").Items.OfType<PlayerProfile>().Count() == 2,
+                        "The legacy Modded profile stayed selectable or active.");
                     Find<Button>(window, "LibraryNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Require(Find<Border>(window, "ModdedJoeyGame").IsEffectivelyVisible
-                        && Find<ItemsControl>(window, "GameCards").Items.OfType<GameCardViewModel>().All(card => !card.CanPlay),
-                        "A stock title was ready to start with the Modded profile.");
+                        && Find<ItemsControl>(window, "GameCards").Items.OfType<GameCardViewModel>().All(card => card.CanPlay),
+                        "The edited Joey configuration blocked stock games.");
                     Require(Find<Border>(window, "ModdedJoeyGame").GetVisualDescendants().OfType<TextBlock>()
                         .Any(block => block.IsEffectivelyVisible && block.Text == "Modded Joey (experimental)"),
                         "The Games row has no visible experimental label.");
+                    var playtime = Find<TextBlock>(window, "ModdedJoeyPlaytime");
+                    WaitUntil(() => playtime.IsEffectivelyVisible && playtime.Text == "Playtime: 2h 04m",
+                        "The Modded Joey time was not shown on Games.");
                     Find<Button>(window, "CollectionNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Require(!Find<ItemsControl>(window, "CollectionGames").IsEffectivelyVisible, "The stock gallery appeared on a Modded profile.");
+                    Require(Find<ItemsControl>(window, "CollectionGames").IsEffectivelyVisible, "The stock collection was hidden.");
+                    Find<Button>(window, "LibraryNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Find<Button>(window, "OpenModdedJoeyOptions").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var speedy = Find<CheckBox>(window, "ModdedJoeySpeedy");
+                    WaitUntil(() => speedy.IsEffectivelyVisible && speedy.IsEnabled, "Modded Joey's Mods button did not open its options.");
+                    var originalSpeedy = settings.SpeedyMode;
+                    speedy.IsChecked = true;
+                    speedy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WaitUntil(() => speedy.IsEnabled && JsonNode.Parse(File.ReadAllText(settingsPath))?["ModdedJoeyMods"]?["SpeedyMode"]?.GetValue<bool>() == true,
+                        "The standalone option did not persist.");
+                    Require(settings.SpeedyMode == originalSpeedy && ModCheckBox(window, "SpeedyMode").IsChecked == originalSpeedy,
+                        "Changing Modded Joey's mods changed the stock option.");
+                    File.WriteAllText(saveReview, JsonSerializer.Serialize(new { Generation = generation }));
+                    refresh.Invoke(window, null);
+                    var retry = Find<Button>(window, "RetryModdedJoeySaveButton");
+                    Require(retry.IsEffectivelyVisible, "Modded Joey's blocked save did not offer a retry.");
+                    retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WaitUntil(() => window.OwnedWindows.OfType<ConfirmDialog>().Any(), "Retry did not ask for confirmation.");
+                    var confirmRetry = window.OwnedWindows.OfType<ConfirmDialog>().Single();
+                    confirmRetry.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Retry Modded Joey save"))
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WaitUntil(() => File.Exists(archivedReview) && !retry.IsVisible, "The retry did not archive the review marker.");
                 }
                 finally
                 {
                     File.Delete(metadata);
+                    File.Delete(moddedPlaytime);
+                    File.Delete(saveReview);
+                    File.Delete(archivedReview);
+                    settings.ModdedJoeyDirectory = null;
+                    settings.ModdedJoeyMods = null;
+                    File.WriteAllBytes(settingsPath, originalSettings);
+                    refresh.Invoke(window, null);
                     Find<Button>(window, "ProfileNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
             });

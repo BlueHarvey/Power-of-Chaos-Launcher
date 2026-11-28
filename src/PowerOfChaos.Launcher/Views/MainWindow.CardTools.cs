@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using PowerOfChaos.Launcher.Core.Launching;
 
 namespace PowerOfChaos.Launcher.Views;
@@ -21,7 +22,6 @@ public partial class MainWindow
         var enabled = CardToolsAvailable;
         var editor = _settings.CardEditorPath;
         var joey = _settings.ModdedJoeyDirectory;
-        var activeModded = _profileSelection.Active.IsModded;
         ChooseCardEditorButton.IsEnabled = enabled;
         OpenCardEditorButton.IsEnabled = enabled && editor is not null;
         ChooseModdedJoeyButton.IsEnabled = enabled;
@@ -31,10 +31,61 @@ public partial class MainWindow
         ModdedJoeyPath.FilePath = joey;
         ModdedJoeyPath.Content = joey;
         ModdedJoeyPath.IsVisible = joey is not null;
-        ModdedJoeyGame.IsVisible = joey is not null || activeModded;
-        SwitchFromModdedHint.IsVisible = activeModded;
-        ModdedJoeyPlaytime.IsVisible = activeModded;
+        ModdedJoeyGame.IsVisible = joey is not null;
+        ModdedJoeyOptionsPanel.IsVisible = joey is not null;
+        ModdedJoeyOptionsPanel.IsEnabled = enabled;
+        RetryModdedJoeySaveButton.IsVisible = _profiles.ModdedJoeySaveNeedsReview;
+        OpenModdedJoeyOptions.IsEnabled = enabled;
+        var mods = _settings.GetModdedJoeyMods();
+        ModdedJoeySpeedy.IsChecked = mods.SpeedyMode;
+        ModdedJoeySkipSplash.IsChecked = mods.SkipSplashScreens;
+        ModdedJoeySkipInteractions.IsChecked = mods.SkipCharacterInteractions;
         PlayModdedJoeyButton.IsEnabled = enabled && joey is not null && !_temporaryState.Enabled && !_temporaryState.RecoveryRequired;
+    }
+
+    private void OpenModdedJoeyOptions_Click(object? sender, RoutedEventArgs args)
+    {
+        ShowPage("mods");
+        Dispatcher.UIThread.Post(() => ModdedJoeyOptionsPanel.BringIntoView(), DispatcherPriority.Loaded);
+    }
+
+    private async void RetryModdedJoeySave_Click(object? sender, RoutedEventArgs args)
+    {
+        if (!CardToolsAvailable || _settings.ModdedJoeyDirectory is not { } folder) return;
+        var dialog = new ConfirmDialog("Retry Modded Joey save?",
+            "The launcher will use your last usable Modded Joey save, or start fresh if there is none. Existing recovery copies will stay saved.",
+            "Retry Modded Joey save");
+        if (!await dialog.ShowDialog<bool>(this) || !CardToolsAvailable || folder != _settings.ModdedJoeyDirectory) return;
+        try
+        {
+            _profiles.RetryModdedJoeySave(folder);
+            RefreshCardToolsControls();
+            Notice("Ready to retry Modded Joey.");
+        }
+        catch (Exception error) when (IsProfileError(error)) { if (!_closed) Notice(error.Message); }
+    }
+
+    private async void ModdedJoeyOptions_Click(object? sender, RoutedEventArgs args)
+    {
+        if (!CardToolsAvailable || _settings.ModdedJoeyDirectory is null) return;
+        var oldOptions = _settings.ModdedJoeyMods;
+        _settings.ModdedJoeyMods = new(ModdedJoeySpeedy.IsChecked == true, ModdedJoeySkipSplash.IsChecked == true,
+            ModdedJoeySkipInteractions.IsChecked == true);
+        _savingMod = true;
+        RefreshModControls();
+        try
+        {
+            if (!await SaveSettingsAsync()) _settings.ModdedJoeyMods = oldOptions;
+        }
+        finally
+        {
+            _savingMod = false;
+            if (!_closed)
+            {
+                RefreshModControls();
+                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
+            }
+        }
     }
 
     private async void ChooseCardEditor_Click(object? sender, RoutedEventArgs args)
@@ -91,6 +142,7 @@ public partial class MainWindow
         if (!CardToolsAvailable) return false;
         _savingMod = true;
         var previousPath = editor ? _settings.CardEditorPath : _settings.ModdedJoeyDirectory;
+        var previousMods = _settings.ModdedJoeyMods;
         var previousInstallations = _settings.Installations;
         RefreshModControls();
         try
@@ -104,6 +156,7 @@ public partial class MainWindow
                 if (_closed) return false;
                 _profiles.CheckModdedFolder(edited.DiscoveryRoot);
                 _settings.ModdedJoeyDirectory = edited.DiscoveryRoot;
+                _settings.ModdedJoeyMods ??= _settings.GetModdedJoeyMods();
                 _settings.Installations = regularGames;
             }
 
@@ -113,15 +166,19 @@ public partial class MainWindow
                 else
                 {
                     _settings.ModdedJoeyDirectory = previousPath;
+                    _settings.ModdedJoeyMods = previousMods;
                     _settings.Installations = previousInstallations;
                 }
                 return false;
             }
             if (_closed) return false;
-            if (!editor && previousInstallations.Count != _settings.Installations.Count)
+            if (!editor)
             {
-                RenderLibrary();
-                RenderLocations();
+                if (previousInstallations.Count != _settings.Installations.Count)
+                {
+                    RenderLibrary();
+                    RenderLocations();
+                }
                 await RefreshSessionsAsync();
             }
             if (!_closed) Notice(editor ? "Card editor path saved." : "Edited Joey folder saved. Use Play Modded Joey in Games.");
@@ -173,8 +230,10 @@ public partial class MainWindow
                     HelpText("Prepare a separate copy of the supported Joey the Passion game with your Toolset loader and edited data. Keep the original card slots in order and append new cards. Choose that folder in Mods."),
                     HelpText("Keep the unpacked data folder beside joey_pc.exe. You can also choose the game folder in Add Game path and select Add as Modded Joey."),
                     HelpText("Open the edited game’s unpacked data folder in the editor and mark new cards as available in Joey before saving."),
-                    HelpText("In Games, use Play Modded Joey. The first launch creates a Modded profile for collection progress and playtime. Close the game before switching profiles. Play a stock game once first to set up the shared save."),
-                    HelpText("The Toolset manages custom cards. Saving quantities for newly added cards is experimental. Built-in launcher mods apply to the original games."),
+                    HelpText("In Games, use Play Modded Joey. It uses its own save and playtime automatically. Play a stock game once first to set up the shared save."),
+                    HelpText("The Toolset manages custom cards. Saving quantities for newly added cards is experimental."),
+                    HelpText("The startup skips require a compatible loader. Use Joey’s in-game options to change its display mode."),
+                    HelpText("HD card artwork, New card rewards, Custom opponent decks and Temporary all cards use the original card pool."),
                     new WrapPanel { Children = { release, close } }
                 }
             }

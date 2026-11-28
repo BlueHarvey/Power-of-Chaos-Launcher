@@ -54,6 +54,10 @@ public sealed class GameLaunchPreparer : IGameLaunchPreparer
             ?? throw new ArgumentException("Unknown game.");
         if (!string.Equals(Path.GetFileName(originalPath), definition.ExecutableName, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The selected executable does not match this game.");
+        var editedLoader = options.EditedLoader;
+        // The edited ACM loader covers Joey's imports, but the display wrapper's AVI library needs more exports.
+        if (editedLoader is not null && (installation.GameId != "joey" || options.UsesGameplayComponent || options.UsesDisplayComponent))
+            throw new InvalidDataException("The edited Joey loader cannot share this mod configuration.");
         var binaryOptions = options.BinaryOptions;
         var profile = options.BinaryModsEnabled
             ? _profiles.SingleOrDefault(item => item.GameId == installation.GameId && item.Options == binaryOptions)
@@ -90,11 +94,13 @@ public sealed class GameLaunchPreparer : IGameLaunchPreparer
             var identity = string.Join('\n', profile.GameId, options.CacheKey, profile.OriginalHash, profile.ModifiedHash);
             // A launch with the gameplay component never shares a directory with one without it.
             if (gameplay is not null) identity += "\ngameplay\n" + gameplay.Identity;
+            if (editedLoader is not null) identity += "\nedited-joey\n" + originalPath + "\n" + editedLoader.Sha256;
             var bucket = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
             var directory = Path.Combine(_dataDirectory, "mod-cache", "v3", profile.GameId, bucket);
             var outputPath = Path.Combine(directory, definition.ExecutableName);
             if (OperatingSystem.IsWindows()) LaunchPlan.ValidateWindowsPaths(outputPath, Path.GetDirectoryName(originalPath)!);
             var installDirectory = Path.GetDirectoryName(originalPath)!;
+            if (editedLoader is not null) OriginalAspectRatioPreparer.RefuseOverlap(directory, installDirectory);
             if (directory.Equals(installDirectory, PathComparison)
                 || directory.StartsWith(Path.TrimEndingDirectorySeparator(installDirectory) + Path.DirectorySeparatorChar, PathComparison))
                 throw new InvalidDataException("The mod cache must be outside the game installation. Choose a separate launcher data directory.");
@@ -111,6 +117,8 @@ public sealed class GameLaunchPreparer : IGameLaunchPreparer
             if (gameplay is not null)
                 foreach (var file in gameplay.Files)
                     await PublishAsync(directory, file.Key, file.Value, cancellationToken).ConfigureAwait(false);
+            if (editedLoader is not null)
+                await PublishAsync(directory, ExternalCardTools.LoaderFileName, editedLoader.Bytes, cancellationToken).ConfigureAwait(false);
             if (File.Exists(outputPath) && new FileInfo(outputPath).Length == profile.Length)
             {
                 var cached = await ReadBoundedAsync(outputPath, profile.Length, cancellationToken).ConfigureAwait(false);

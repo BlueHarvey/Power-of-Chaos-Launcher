@@ -79,12 +79,7 @@
         <Border Grid.Column="1" Classes="panel" MaxWidth="200" Padding="12,7" VerticalAlignment="Top">
           <StackPanel Spacing="2">
             <TextBlock Text="{loc:Tr Text='Active profile'}" Classes="caption" FontSize="11" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
-              <TextBlock x:Name="ActiveProfileName" Text="Player" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              <Border x:Name="ActiveModdedBadge" Grid.Column="1" Background="#683DA4" CornerRadius="4" Padding="6,2" IsVisible="False">
-                <TextBlock Text="Modded" FontSize="10" FontWeight="SemiBold" Foreground="White" />
-              </Border>
-            </Grid>
+            <TextBlock x:Name="ActiveProfileName" Text="Player" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           </StackPanel>
         </Border>
       </Grid>
@@ -207,11 +202,14 @@
                       <TextBlock Text="Modded" FontSize="10" FontWeight="SemiBold" Foreground="White" />
                     </Border>
                   </StackPanel>
-                  <TextBlock x:Name="ModdedJoeyPlaytime" Classes="caption" IsVisible="False" />
-                  <TextBlock x:Name="SwitchFromModdedHint" Text="{loc:Tr Text='Switch to a regular profile to play the original games.'}" Classes="quiet" TextWrapping="Wrap" IsVisible="False" />
+                  <TextBlock x:Name="ModdedJoeyPlaytime" Classes="caption" />
                 </StackPanel>
-                <Button x:Name="PlayModdedJoeyButton" Grid.Column="1" Content="{loc:Tr Text='Play Modded Joey'}" Classes="primary"
-                        VerticalAlignment="Center" Click="PlayModdedJoey_Click" IsEnabled="False" />
+                <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                  <Button x:Name="PlayModdedJoeyButton" Content="{loc:Tr Text='Play Modded Joey'}" Classes="primary"
+                          Click="PlayModdedJoey_Click" IsEnabled="False" />
+                  <Button x:Name="OpenModdedJoeyOptions" Content="{loc:Tr Text='Mods'}" Classes="secondary" HorizontalAlignment="Right"
+                          AutomationProperties.Name="{loc:Tr Text='Modded Joey options'}" Click="OpenModdedJoeyOptions_Click" />
+                </StackPanel>
               </Grid>
             </Border>
             <TextBlock Text="{loc:Tr Text='Playtime counts sessions started from this launcher.'}" Classes="quiet" FontSize="11" Margin="0,0,0,8" />
@@ -325,7 +323,7 @@
                   <Button x:Name="CardToolsHelpButton" Grid.Column="1" Content="{loc:Tr Text='Help'}" Classes="secondary"
                           AutomationProperties.Name="{loc:Tr Text='Card editor and Modded Joey help'}" Click="CardToolsHelp_Click" />
                 </Grid>
-                <TextBlock Text="{loc:Tr Text='Open your own card editor and play an edited copy of Joey with a separate profile.'}" Classes="quiet" TextWrapping="Wrap" />
+                <TextBlock Text="{loc:Tr Text='Open your own card editor and play an edited copy of Joey with its own save and playtime.'}" Classes="quiet" TextWrapping="Wrap" />
                 <WrapPanel>
                   <Button x:Name="ChooseCardEditorButton" Content="{loc:Tr Text='Choose editor'}" Classes="secondary" Margin="0,0,8,6"
                           IsEnabled="False" Click="ChooseCardEditor_Click" />
@@ -336,6 +334,16 @@
                 <Button x:Name="ChooseModdedJoeyButton" Content="{loc:Tr Text='Choose edited Joey folder'}" Classes="secondary"
                         HorizontalAlignment="Left" IsEnabled="False" Click="ChooseModdedJoey_Click" />
                 <views:CopyPathButton x:Name="ModdedJoeyPath" IsVisible="False" FontSize="12" />
+                <StackPanel x:Name="ModdedJoeyOptionsPanel" Spacing="5" IsVisible="False">
+                  <TextBlock Text="{loc:Tr Text='Modded Joey options'}" FontWeight="SemiBold" />
+                  <CheckBox x:Name="ModdedJoeySpeedy" Content="{loc:Tr Text='Speedy mode'}" Click="ModdedJoeyOptions_Click" />
+                  <CheckBox x:Name="ModdedJoeySkipSplash" Content="{loc:Tr Text='Skip Splash Screens'}" Click="ModdedJoeyOptions_Click" />
+                  <CheckBox x:Name="ModdedJoeySkipInteractions" Content="{loc:Tr Text='Skip character interactions'}" Click="ModdedJoeyOptions_Click" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{loc:Tr Text='The startup skips require a compatible loader. Use Joey’s in-game options to change its display mode.'}" />
+                  <Button x:Name="RetryModdedJoeySaveButton" Classes="secondary" HorizontalAlignment="Left" IsVisible="False"
+                          Content="{loc:Tr Text='Retry Modded Joey save'}" Click="RetryModdedJoeySave_Click" />
+                </StackPanel>
               </StackPanel>
             </Border>
           </StackPanel>
@@ -343,7 +351,7 @@
             <Border Classes="panel" Padding="24">
               <StackPanel Spacing="14">
                 <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel x:Name="StockCollectionTotals" Spacing="8">
+                  <StackPanel Spacing="8">
                     <TextBlock Text="{loc:Tr Text='Unique cards'}" Classes="caption" />
                     <TextBlock x:Name="UniqueCardCount" Text="—/771" FontSize="32" FontWeight="SemiBold" AutomationProperties.Name="{loc:Tr Text='Unique cards across all games'}" />
                   </StackPanel>

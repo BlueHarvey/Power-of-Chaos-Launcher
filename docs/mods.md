@@ -2,6 +2,16 @@
 
 The checkbox at the left of each row controls that mod for all three games. A title and description follow it.
 
+## Modded Joey
+
+Use **Mods** on the Modded Joey game card to set **Speedy mode**, **Skip Splash Screens**, and **Skip character interactions** independently of the regular games. The startup skips can be combined when the folder uses a recognized loader, such as Toolset v1.3.0 or the inspected expanded-pool loader. A private launch copy keeps the user's loader and uses the selected folder as its working directory. With an unrecognized loader or additional DLLs beside the executable, the launcher starts Joey directly and can still apply Speedy mode.
+
+Change display mode in Joey’s own options. The launcher’s **Play Windowed** and **Original aspect ratio** wrapper loads an AVI library that needs audio exports missing from the edited loader.
+
+**HD card artwork**, **New card rewards**, **Custom opponent decks**, and **Temporary all cards** are for the original card pool. The HD renderer identifies cards against the original archive. The rewards and deck component uses the same DLL filename as the edited game's loader, and Temporary all cards operates on the original save layout. The launcher reports these limits in Mods. Turn off Temporary all cards before starting the edited game.
+
+Compatibility checks use fake process runners. Verify startup, display and custom cards in your edited game before relying on a new combination.
+
 ## Skip Splash Screens
 
 Tick the switch before pressing Play. The mod skips Konami and the other publisher logos in the normal startup sequence and continues into the normal title/menu entrance animation. It retains the title music, menu options and input setup. It does not skip later game-requested video sequences.

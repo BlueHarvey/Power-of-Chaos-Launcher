@@ -4,7 +4,7 @@ using PowerOfChaos.Launcher.Core.Collections;
 
 namespace PowerOfChaos.Launcher.Core.Launching;
 
-public sealed record LaunchResult(bool Success, string? Error = null);
+public sealed record LaunchResult(bool Success, string? Error = null, string? Notice = null);
 
 public interface IGameProcess : IDisposable
 {
@@ -73,9 +73,15 @@ public sealed class GameSessionService : IAsyncDisposable
     public event EventHandler? SessionsChanged;
     internal Func<string, IReadOnlyList<GameInstallation>, CancellationToken, Task<GameInstallation>> InspectEditedJoeyAsync { get; init; }
         = ExternalCardTools.InspectJoeyAsync;
+    internal Func<GameInstallation, CancellationToken, Task<EditedJoeyLoader?>> ReadEditedJoeyLoaderAsync { get; init; }
+        = ExternalCardTools.ReadEditedJoeyLoaderAsync;
     public string? LastWarning { get; private set; }
     public bool IsRunning(string gameId) => _active?.GameId == gameId;
+    public bool IsModdedJoeyRunning => _active?.ProfileId == PlayerProfiles.ModdedId;
     public bool AnyRunning => _active is not null;
+
+    public async Task<long> GetModdedJoeyPlaytimeSecondsAsync() =>
+        _profiles is null ? 0 : (await GetPlaytimeSecondsAsync(PlayerProfiles.ModdedId)).GetValueOrDefault("joey");
 
     public async Task<IReadOnlyDictionary<string, long>> GetPlaytimeSecondsAsync(string? profileId = null)
     {
@@ -105,6 +111,7 @@ public sealed class GameSessionService : IAsyncDisposable
         // Capture before the first await, including when another launch owns the gate.
         var modded = installation is null;
         var editedDirectory = settings.ModdedJoeyDirectory;
+        var editedMods = settings.GetModdedJoeyMods();
         var configuredGames = settings.Installations.ToArray();
         var options = new GameModOptions(settings.SkipSplashScreens, settings.SkipCharacterInteractions,
             settings.RestoreOriginalAspectRatio, settings.HdCardArtwork,
@@ -137,6 +144,7 @@ public sealed class GameSessionService : IAsyncDisposable
         using var preparationCancellation = pendingCancellation;
         var enteredGate = false;
         var mountingStarted = false;
+        string? notice = null;
         IAsyncDisposable? collectionLease = null;
         try
         {
@@ -164,18 +172,34 @@ public sealed class GameSessionService : IAsyncDisposable
             if (modded)
             {
                 var workingDirectory = Path.GetDirectoryName(installation.ExecutablePath)!;
-                LaunchPlan.ValidateWindowsPaths(installation.ExecutablePath, workingDirectory);
-                _profiles!.Recover(installations);
-                profileId = _profiles.SelectModded(workingDirectory, installations);
-                plan = new ProcessStartInfo { FileName = installation.ExecutablePath, WorkingDirectory = workingDirectory, UseShellExecute = false };
+                var editedOptions = new GameModOptions(editedMods.SkipSplashScreens, editedMods.SkipCharacterInteractions);
+                var executable = installation.ExecutablePath;
+                if (editedOptions.BinaryModsEnabled)
+                {
+                    if (ExternalCardTools.HasOtherLaunchDlls(workingDirectory))
+                        notice = "Modded Joey kept its own DLL setup. Only Speedy mode can be added to this setup.";
+                    else
+                    {
+                        var loader = await ReadEditedJoeyLoaderAsync(installation, preparationCancellation.Token);
+                        if (loader is null)
+                            notice = "Modded Joey launched with its own loader. This loader version supports Speedy mode only.";
+                        else executable = await _preparer.PrepareExecutableAsync(installation,
+                            editedOptions with { EditedLoader = loader }, preparationCancellation.Token);
+                    }
+                }
+                plan = LaunchPlan.CreateEditedJoey(installation, executable, editedMods.SpeedyMode);
+                profileId = PlayerProfiles.ModdedId;
             }
             else
             {
                 profileId = _profiles?.Read().ActiveId ?? PlayerProfiles.BaseId;
-                if (profileId == PlayerProfiles.ModdedId)
-                    return new(false, "Switch to a regular profile before playing a stock game.");
                 var executable = await _preparer.PrepareExecutableAsync(installation, options, preparationCancellation.Token);
                 plan = LaunchPlan.CreatePrepared(installation, launchSettings, executable);
+            }
+            if (modded)
+            {
+                _profiles!.Recover(installations);
+                _profiles.BindModdedJoey(Path.GetDirectoryName(installation.ExecutablePath)!, installations);
             }
             var data = await LoadPlaytimeAsync(profileId, forLaunch: true);
             // Check that tracking can be persisted before starting an external application.
@@ -217,7 +241,7 @@ public sealed class GameSessionService : IAsyncDisposable
             if (enteredGate) _gate.Release();
         }
         NotifyChanged();
-        return new(true);
+        return new(true, Notice: notice);
     }
 
     private async Task MonitorAsync(ActiveSession session, CancellationToken cancellationToken)

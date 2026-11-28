@@ -496,7 +496,7 @@ internal static class AspectRatioChecks
         RestoreOriginalAspectRatio = options.RestoreOriginalAspectRatio
     };
 
-    private sealed record Fixture(string Root, string Data, string ComponentDirectory, GameInstallation Game,
+    internal sealed record Fixture(string Root, string Data, string ComponentDirectory, GameInstallation Game,
         byte[] Original, SplashProfile[] Profiles, DisplayComponent[] Components, GameLaunchPreparer Preparer)
     {
         internal string ExpectedHash(GameModOptions options) => options.BinaryModsEnabled

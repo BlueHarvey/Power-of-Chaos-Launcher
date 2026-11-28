@@ -6,6 +6,7 @@ public sealed record GameModOptions(bool SkipSplashScreens = false, bool SkipCha
     bool NewCardRewards = false, bool CustomOpponentDecks = false, bool PlayWindowed = false)
 {
     internal HdWindowPlacement? HdWindow { get; init; }
+    internal EditedJoeyLoader? EditedLoader { get; init; }
 
     internal bool AnyEnabled => BinaryModsEnabled || UsesDisplayComponent || UsesGameplayComponent;
     internal bool BinaryModsEnabled => SkipSplashScreens || SkipCharacterInteractions;

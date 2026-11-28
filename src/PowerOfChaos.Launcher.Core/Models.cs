@@ -20,6 +20,8 @@ public sealed record DiscoveryResult(IReadOnlyList<GameInstallation> Games, int 
     public IReadOnlyList<string> EditedJoeyFolders { get; init; } = [];
 }
 
+public sealed record EditedJoeyOptions(bool SpeedyMode = false, bool SkipSplashScreens = false, bool SkipCharacterInteractions = false);
+
 public sealed class LauncherSettings
 {
     public int SchemaVersion { get; set; } = 1;
@@ -39,7 +41,10 @@ public sealed class LauncherSettings
     public string? CollectionSavePath { get; set; }
     public string? CardEditorPath { get; set; }
     public string? ModdedJoeyDirectory { get; set; }
+    public EditedJoeyOptions? ModdedJoeyMods { get; set; }
     public string CardLanguage { get; set; } = "en";
+
+    public EditedJoeyOptions GetModdedJoeyMods() => ModdedJoeyMods ?? new(SpeedyMode, SkipSplashScreens, SkipCharacterInteractions);
 }
 
 public static class LauncherPaths

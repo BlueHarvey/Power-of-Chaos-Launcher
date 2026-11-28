@@ -37,7 +37,7 @@ Settings and playtime are saved locally. No account is required. Playtime counts
 
 When updating, close the old launcher and any running games, then extract the new ZIP into a new folder. Keep the games and the launcher data folder where they are. Existing game locations, card progress, and recorded playtime are available in **Player** when you open the new version.
 
-Open **Profile** above About to create, rename, switch, or delete launcher profiles. You can keep up to five. **Player** starts with your existing save and launcher playtime. On Windows, play once on Player to create a shared save if you don’t already have one. Each additional profile starts with the starter deck of the title you first launch with it and keeps its own shared collection across the trilogy. The Profile page shows time for the active profile and across all your current profiles. The Games page shows only the active profile's time.
+Open **Profile** above About to create, rename, switch, or delete launcher profiles. You can keep up to five. **Player** starts with your existing save and launcher playtime. On Windows, play once on Player to create a shared save if you don’t already have one. Each additional profile starts with the starter deck of the title you first launch with it and keeps its own shared collection across the trilogy. The Profile page shows time for the active profile and across all your current profiles. The regular game cards show the active profile’s time.
 
 **Reset cards** restores starter quantities for cards introduced by the selected title and replaces the shared active deck with that title’s starter deck. This can change shared card counts in other titles. Launcher playtime is kept. Reset and separate game profiles require a supported game build and the active shared save. Deleting the original Player profile removes its launcher entry and playtime while preserving the games' external shared save. **Temporary all cards** uses the original profile.
 
@@ -45,9 +45,13 @@ Open **Profile** above About to create, rename, switch, or delete launcher profi
 
 In **Mods**, choose your local Windows card editor and select **Open Card Editor**. Open the edited game’s unpacked `data` folder in the editor and mark each new card as available in Joey. The Toolset is a separate download, and its v1.3.2 editor requires 64-bit Windows. [YGO-PoC Toolset v1.3.2](https://github.com/bitemydusto/YGO-PoC-Toolset/releases/tag/v1.3.2)
 
-Prepare a separate compatible Joey the Passion folder with your own loader and edited files. Keep the unpacked `data` folder beside `joey_pc.exe` and keep the original card slots in order. Use **Add Game path → Add as Modded Joey**, or select the folder under **Mods**. Then choose **Play Modded Joey** under **Games**. The launcher uses a separate **Modded** profile for save data and playtime. The **Help** button in Mods has the setup steps.
+Prepare a separate compatible Joey the Passion folder with your own loader and edited files. Keep the unpacked `data` folder beside `joey_pc.exe` and keep the original card slots in order. Use **Add Game path → Add as Modded Joey**, or select the folder under **Mods**. Then choose **Play Modded Joey** under **Games**. Modded Joey automatically uses its own save, playtime and launcher mod settings. Any save and playtime previously stored under the **Modded** profile carry over to the game entry. The **Help** button in Mods has the setup steps.
+
+The **Modded Joey** entry shows its playtime and has a **Mods** button for its settings. **Speedy mode** works with the edited copy, and supported loaders also allow the startup skips. Choose display mode using Joey’s in-game options. [Modded Joey compatibility](docs/mods.md#modded-joey)
 
 This integration is experimental. The launcher’s folder checks and save isolation have automated coverage. Custom card packs and persistence of new card quantities during live play still need testing. If a Modded session produces an unsupported save, the launcher restores the regular save and keeps a recovery copy of the Modded output when available.
+
+After a save warning, open **Mods** from the Modded Joey game card and choose **Retry Modded Joey save** to use the last usable save or start fresh. The launcher preserves recovery copies. To start with a different edited folder, close all games and launcher windows, then rename the entire `%LOCALAPPDATA%/PowerOfChaosLauncher/profiles/modded` directory to keep it as a backup before selecting the new folder. Finish any pending save recovery before moving launcher data.
 
 ## Your card collection
 
