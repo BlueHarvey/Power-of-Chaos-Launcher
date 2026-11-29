@@ -422,8 +422,8 @@
   "The private Modded Joey launch files are incomplete or contain an unexpected display component.": "Modded Joey の専用起動ファイルが不足しているか、想定外の表示コンポーネントが含まれています。",
   "The edited Joey loader cannot share this mod configuration.": "Modded Joey のローダーはこの MOD 設定に対応していません。",
   "The regular collection was restored. The last Modded Joey save needs review before it can be used again.": "通常のコレクションを復元しました。Modded Joeyの最新のセーブは、次回使用する前に確認が必要です。",
-  "Modded Joey needs one unambiguous Windows shared save folder. Play a stock game once to set it up.": "Modded Joeyには、Windowsに登録された共有セーブフォルダーが1つ必要です。設定するにはオリジナル版を一度起動してください。",
-  "Modded Joey needs exactly one shared save in the registered folder or its Windows virtual copy.": "Modded Joeyには、登録済みフォルダーまたはWindowsの仮想コピーに共有セーブが1つ必要です。",
+  "Modded Joey found different Windows shared save folders. Resolve the Windows save locations before playing.\n{0}": "Windows に共有セーブフォルダーが複数登録されています。プレイする前にゲームが使用するフォルダーを確認してください。\n{0}",
+  "Modded Joey found both a shared save and a Windows VirtualStore copy. Keep a backup and resolve which save the game uses.": "共有セーブと Windows VirtualStore にあるコピーの両方が見つかりました。両方をバックアップし、ゲームが使用するセーブを確認してください。",
   "Play Modded Joey": "Modded Joeyをプレイ",
   "Switch to a regular profile to play the original games.": "オリジナル版をプレイするには通常のプロフィールに切り替えてください。",
   "Card editor and Modded Joey": "カードエディターとModded Joey",
@@ -442,6 +442,11 @@
   "Edited Joey folder saved. Use Play Modded Joey in Games.": "編集済みのJoeyフォルダーを保存しました。ゲーム画面からModded Joeyを起動できます。",
   "Choose your own editor executable in Mods. Open Card Editor starts it. Use the editor’s folder picker to open and save your unpacked card library.": "MOD画面でエディターの実行ファイルを選択します。「カードエディターを開く」で起動し、エディターのフォルダー選択から展開済みのカードライブラリーを開いて保存できます。",
   "Prepare a separate copy of the supported Joey the Passion game with your Toolset loader and edited data. Keep the original card slots in order and append new cards. Choose that folder in Mods.": "対応するJoey the Passionを別のフォルダーに用意し、ご自身のToolsetローダーと編集したデータを配置します。既存カードの順序を保ち、新しいカードは末尾に追加してください。そのフォルダーをMOD画面で選択します。",
-  "In Games, use Play Modded Joey. It uses its own save and playtime automatically. Play a stock game once first to set up the shared save.": "「ゲーム」で Modded Joey を起動すると、自動で専用のセーブとプレイ時間が使われます。共有セーブを作るには、先にオリジナル版を一度起動してください。",
+  "In Games, use Play Modded Joey. If Joey needs to create its save, reach the main menu and quit normally to finish setup. A stock game is optional.": "「ゲーム」から Modded Joey を起動してください。セーブの作成が必要な場合は、メインメニューまで進み、通常の手順でゲームを終了してください。オリジナル版は任意です。",
+  "Modded Joey is setting up its save. Quit the game normally to finish setup.": "Modded Joey のセーブを設定中です。通常の手順でゲームを終了すると設定が完了します。",
+  "Modded Joey did not create a registered save. Reach the main menu and quit the game normally to finish setup.": "Modded Joey が登録済みのセーブを作成しませんでした。メインメニューまで進み、通常の手順で終了してください。",
+  "Modded Joey found an existing save outside its registered save location. First-run setup left it untouched.": "登録済みの場所とは別のところにセーブが見つかりました。そのセーブは変更していません。",
+  "Modded Joey's registered save is missing. Its existing launcher save was preserved.": "Modded Joey の登録済みセーブが見つかりません。ランチャーのセーブは保持されています。",
+  "Modded Joey's save location changed during first-run setup.": "初回セットアップ中に Modded Joey のセーブ場所が変更されました。",
   "View custom card counts in the game. Your launcher’s built-in mods, including Play Windowed and HD card artwork, apply to the original games.": "カスタムカードの枚数はゲーム内で確認できます。ウィンドウ表示やHDカード画像など、ランチャー内蔵のMODはオリジナル版に適用されます。"
 }

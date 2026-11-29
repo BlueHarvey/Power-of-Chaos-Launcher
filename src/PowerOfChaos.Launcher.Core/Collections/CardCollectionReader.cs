@@ -10,13 +10,27 @@ namespace PowerOfChaos.Launcher.Core.Collections;
 public sealed class CardCollectionReader
 {
     private const string CommonFolder = "Yu-Gi-Oh! Power of Chaos Common";
+    internal const string ConflictingModdedSaveFolders =
+        "Modded Joey found different Windows shared save folders. Resolve the Windows save locations before playing.\n{0}";
     private readonly Func<IReadOnlyList<GameInstallation>, IEnumerable<string>> _findSaves;
-    private readonly bool _usesWindowsDiscovery;
+    private readonly Func<string, IReadOnlyList<string>>? _readModdedDirectories;
+    private readonly Func<string, string?>? _moddedVirtualPath;
 
     public CardCollectionReader(Func<IReadOnlyList<GameInstallation>, IEnumerable<string>>? findSaves = null)
     {
         _findSaves = findSaves ?? FindSaves;
-        _usesWindowsDiscovery = findSaves is null;
+        if (findSaves is null && OperatingSystem.IsWindows())
+        {
+            _readModdedDirectories = ReadModdedDirectories;
+            _moddedVirtualPath = VirtualizedPath;
+        }
+    }
+
+    internal CardCollectionReader(Func<IReadOnlyList<GameInstallation>, IEnumerable<string>> findSaves,
+        Func<string, IReadOnlyList<string>> readModdedDirectories, Func<string, string?> moddedVirtualPath) : this(findSaves)
+    {
+        _readModdedDirectories = readModdedDirectories;
+        _moddedVirtualPath = moddedVirtualPath;
     }
 
     public Task<CollectionSnapshot> ReadAsync(IReadOnlyList<GameInstallation> installations,
@@ -42,27 +56,73 @@ public sealed class CardCollectionReader
         return TemporaryCollectionService.ValidateTargetPath(candidates[0]);
     }
 
-    internal string ResolveModdedSave(IReadOnlyList<GameInstallation> games)
+    internal string? FindModdedSave(IReadOnlyList<GameInstallation> games)
     {
-        if (!OperatingSystem.IsWindows() || !_usesWindowsDiscovery) return ResolveActiveSave(games);
-        return ResolveRegisteredModdedSave(ReadCommonDirectories(), VirtualizedPath, File.Exists);
+        if (_readModdedDirectories is null) return ResolveActiveSave(games);
+        return FindRegisteredModdedSave(_readModdedDirectories("CommonDir"), _moddedVirtualPath!, SaveExists);
     }
 
-    internal static string ResolveRegisteredModdedSave(IReadOnlyList<string> configuredDirectories,
+    internal static string? FindRegisteredModdedSave(IReadOnlyList<string> configuredDirectories,
         Func<string, string?> virtualizedPath, Func<string, bool> fileExists)
+    {
+        var directory = SingleModdedDirectory(configuredDirectories);
+        if (directory is null) return null;
+
+        var available = ModdedSavePaths(directory, virtualizedPath).Where(fileExists).ToArray();
+        if (available.Length > 1)
+            throw new InvalidOperationException("Modded Joey found both a shared save and a Windows VirtualStore copy. Keep a backup and resolve which save the game uses.");
+        return available.SingleOrDefault();
+    }
+
+    internal IReadOnlyList<string> ModdedSaveSetupTargets(GameInstallation game)
+    {
+        if (_readModdedDirectories is null) throw new InvalidOperationException("Modded Joey could not check the Windows save settings.");
+        var registered = SingleModdedDirectory(_readModdedDirectories("CommonDir"));
+        var folders = new List<string>();
+        if (registered is not null) folders.Add(registered);
+        // Joey reads its native 32-bit system key. A CommonDir found in another registry view
+        // may be ignored, so protect the native fallback even if a registered path is missing.
+        var workingDirectory = Path.GetDirectoryName(game.ExecutablePath)!;
+        foreach (var install in _readModdedDirectories("InstallDirJ").Append(workingDirectory))
+        {
+            folders.Add(Path.Combine(install, CommonFolder));
+            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(install));
+            if (parent is not null) folders.Add(Path.Combine(parent, CommonFolder));
+        }
+        var targets = folders.SelectMany(folder => ModdedSavePaths(folder, _moddedVirtualPath!))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (targets.Any(SaveExists))
+            throw new InvalidOperationException("Modded Joey found an existing save outside its registered save location. First-run setup left it untouched.");
+        return targets;
+    }
+
+    private static string? SingleModdedDirectory(IReadOnlyList<string> configuredDirectories)
     {
         var configured = configuredDirectories.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (configured.Length != 1)
-            throw new InvalidOperationException("Modded Joey needs one unambiguous Windows shared save folder. Play a stock game once to set it up.");
+        if (configured.Length > 1)
+            throw new InvalidOperationException(string.Format(ConflictingModdedSaveFolders, string.Join('\n', configured)));
+        return configured.SingleOrDefault();
+    }
 
-        var original = Path.Combine(configured[0], "system.dat");
-        var virtualized = virtualizedPath(original);
-        var hasOriginal = fileExists(original);
-        var hasVirtualized = virtualized is not null && fileExists(virtualized);
-        if (hasOriginal == hasVirtualized)
-            throw new InvalidOperationException("Modded Joey needs exactly one shared save in the registered folder or its Windows virtual copy.");
-        return TemporaryCollectionService.ValidateTargetPath(hasOriginal ? original : virtualized!);
+    private static IEnumerable<string> ModdedSavePaths(string directory, Func<string, string?> virtualizedPath)
+    {
+        var original = TemporaryCollectionService.ValidateTargetPath(Path.Combine(directory, "system.dat"));
+        yield return original;
+        if (virtualizedPath(original) is { } virtualized && !SavePaths.Equals(virtualized, original))
+            yield return TemporaryCollectionService.ValidateTargetPath(virtualized);
+    }
+
+    private static bool SaveExists(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+                throw new InvalidDataException("A Modded Joey save location points to a directory.");
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
 
     internal bool IsRecoveryTarget(IReadOnlyList<GameInstallation> games, string target)
@@ -228,7 +288,13 @@ public sealed class CardCollectionReader
 
     [SupportedOSPlatform("windows")]
     private static IReadOnlyList<string> ReadCommonDirectories() =>
-        ReadCommonDirectories(ReadCommonDirectoryValue, Environment.Is64BitOperatingSystem);
+        ReadCommonDirectories((hive, view, path) => ReadRegistryDirectory(hive, view, path, "CommonDir", allowUnavailable: true),
+            Environment.Is64BitOperatingSystem);
+
+    [SupportedOSPlatform("windows")]
+    private static IReadOnlyList<string> ReadModdedDirectories(string valueName) =>
+        ReadCommonDirectories((hive, view, path) => ReadRegistryDirectory(hive, view, path, valueName, allowUnavailable: false),
+            Environment.Is64BitOperatingSystem);
 
     [SupportedOSPlatform("windows")]
     internal static IReadOnlyList<string> ReadCommonDirectories(
@@ -258,14 +324,19 @@ public sealed class CardCollectionReader
     }
 
     [SupportedOSPlatform("windows")]
-    private static object? ReadCommonDirectoryValue(RegistryHive hive, RegistryView view, string path)
+    private static object? ReadRegistryDirectory(RegistryHive hive, RegistryView view, string path, string valueName, bool allowUnavailable)
     {
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(hive, view);
             using var key = baseKey.OpenSubKey(path, writable: false);
-            return key?.GetValue("CommonDir");
+            var value = key?.GetValue(valueName, null,
+                allowUnavailable ? RegistryValueOptions.None : RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (!allowUnavailable && value is not null && (value is not string directory || !Path.IsPathFullyQualified(directory)))
+                throw new InvalidDataException("Modded Joey found an invalid Windows save or installation folder.");
+            return value;
         }
-        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException) { return null; }
+        catch (Exception ex) when (allowUnavailable && ex is (SecurityException or UnauthorizedAccessException or IOException)) { return null; }
+        catch (SecurityException ex) { throw new UnauthorizedAccessException("Modded Joey could not read the Windows save settings.", ex); }
     }
 }

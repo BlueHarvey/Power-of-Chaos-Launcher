@@ -230,7 +230,7 @@ public partial class MainWindow
                     HelpText("Prepare a separate copy of the supported Joey the Passion game with your Toolset loader and edited data. Keep the original card slots in order and append new cards. Choose that folder in Mods."),
                     HelpText("Keep the unpacked data folder beside joey_pc.exe. You can also choose the game folder in Add Game path and select Add as Modded Joey."),
                     HelpText("Open the edited game’s unpacked data folder in the editor and mark new cards as available in Joey before saving."),
-                    HelpText("In Games, use Play Modded Joey. It uses its own save and playtime automatically. Play a stock game once first to set up the shared save."),
+                    HelpText("In Games, use Play Modded Joey. If Joey needs to create its save, reach the main menu and quit normally to finish setup. A stock game is optional."),
                     HelpText("The Toolset manages custom cards. Saving quantities for newly added cards is experimental."),
                     HelpText("The startup skips require a compatible loader. Use Joey’s in-game options to change its display mode."),
                     HelpText("HD card artwork, New card rewards, Custom opponent decks and Temporary all cards use the original card pool."),

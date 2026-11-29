@@ -411,13 +411,19 @@ public sealed class TemporaryCollectionService
 
     private void ReplaceSave(string path, byte[] bytes) => AtomicWrite(path, bytes);
 
-    internal void AtomicWrite(string path, byte[] bytes)
+    internal void AtomicWrite(string path, byte[] bytes, bool overwrite = true)
     {
         RequireOrdinary(path, mayNotExist: true);
         var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".poc-{Guid.NewGuid():N}.tmp");
         try
         {
             WriteNew(temporary, bytes);
+            if (!overwrite)
+            {
+                RequireOrdinary(path, mayNotExist: true);
+                File.Move(temporary, path);
+                return;
+            }
             const int attempts = 6;
             for (var attempt = 0; ; attempt++)
             {

@@ -422,8 +422,8 @@
   "The private Modded Joey launch files are incomplete or contain an unexpected display component.": "Les fichiers de lancement privés de Modded Joey sont incomplets ou contiennent un composant d’affichage inattendu.",
   "The edited Joey loader cannot share this mod configuration.": "Le chargeur de Modded Joey est incompatible avec cette configuration de mods.",
   "The regular collection was restored. The last Modded Joey save needs review before it can be used again.": "La collection standard a été restaurée. Vérifiez la dernière sauvegarde de Modded Joey avant de la réutiliser.",
-  "Modded Joey needs one unambiguous Windows shared save folder. Play a stock game once to set it up.": "Modded Joey a besoin d’un seul dossier de sauvegarde partagé enregistré dans Windows. Lancez une fois un jeu d’origine pour le configurer.",
-  "Modded Joey needs exactly one shared save in the registered folder or its Windows virtual copy.": "Modded Joey a besoin d’une seule sauvegarde partagée dans le dossier enregistré ou dans sa copie virtuelle Windows.",
+  "Modded Joey found different Windows shared save folders. Resolve the Windows save locations before playing.\n{0}": "Modded Joey a trouvé plusieurs dossiers de sauvegarde partagée sous Windows. Déterminez celui utilisé par le jeu avant de jouer.\n{0}",
+  "Modded Joey found both a shared save and a Windows VirtualStore copy. Keep a backup and resolve which save the game uses.": "Modded Joey a trouvé une sauvegarde partagée et une copie Windows VirtualStore. Sauvegardez les deux et identifiez celle utilisée par le jeu.",
   "Play Modded Joey": "Jouer à Modded Joey",
   "Switch to a regular profile to play the original games.": "Choisissez un profil standard pour jouer aux jeux d’origine.",
   "Card editor and Modded Joey": "Éditeur de cartes et Modded Joey",
@@ -442,6 +442,11 @@
   "Edited Joey folder saved. Use Play Modded Joey in Games.": "Dossier de Joey modifié enregistré. Dans Jeux, choisissez Jouer à Modded Joey.",
   "Choose your own editor executable in Mods. Open Card Editor starts it. Use the editor’s folder picker to open and save your unpacked card library.": "Choisissez l’exécutable de votre éditeur dans Mods. Le bouton Ouvrir l’éditeur de cartes le lance. Dans l’éditeur, choisissez le dossier de votre bibliothèque extraite pour l’ouvrir et l’enregistrer.",
   "Prepare a separate copy of the supported Joey the Passion game with your Toolset loader and edited data. Keep the original card slots in order and append new cards. Choose that folder in Mods.": "Préparez une copie distincte de la version compatible de Joey the Passion avec votre chargeur Toolset et vos données modifiées. Gardez l’ordre des cartes d’origine et ajoutez les nouvelles à la fin. Choisissez ce dossier dans Mods.",
-  "In Games, use Play Modded Joey. It uses its own save and playtime automatically. Play a stock game once first to set up the shared save.": "Dans Jeux, lancez Modded Joey. Le jeu utilise automatiquement sa propre sauvegarde et son propre temps de jeu. Lancez d’abord un jeu d’origine pour créer la sauvegarde commune.",
+  "In Games, use Play Modded Joey. If Joey needs to create its save, reach the main menu and quit normally to finish setup. A stock game is optional.": "Dans Jeux, lancez Modded Joey. Si Joey doit créer une sauvegarde, ouvrez le menu principal et quittez normalement. Un jeu d’origine est facultatif.",
+  "Modded Joey is setting up its save. Quit the game normally to finish setup.": "Modded Joey prépare sa sauvegarde. Quittez le jeu normalement pour terminer.",
+  "Modded Joey did not create a registered save. Reach the main menu and quit the game normally to finish setup.": "Modded Joey n’a créé aucune sauvegarde enregistrée. Ouvrez le menu principal et quittez normalement pour terminer.",
+  "Modded Joey found an existing save outside its registered save location. First-run setup left it untouched.": "Modded Joey a trouvé une sauvegarde en dehors du dossier enregistré et l’a laissée intacte.",
+  "Modded Joey's registered save is missing. Its existing launcher save was preserved.": "La sauvegarde enregistrée de Modded Joey est introuvable. La sauvegarde du lanceur a été conservée.",
+  "Modded Joey's save location changed during first-run setup.": "L’emplacement de la sauvegarde de Modded Joey a changé pendant la première configuration.",
   "View custom card counts in the game. Your launcher’s built-in mods, including Play Windowed and HD card artwork, apply to the original games.": "Consultez le nombre de cartes personnalisées dans le jeu. Les mods intégrés au lanceur, dont le mode fenêtré et les illustrations HD, s’appliquent aux jeux d’origine."
 }

@@ -283,14 +283,15 @@ internal static class SessionChecks
             var shadowSave = Path.Combine(shadow, "system.dat");
             await File.WriteAllBytesAsync(Path.Combine(stale, "system.dat"), [1]);
             var virtualize = (string _) => shadowSave;
-            Expect<InvalidOperationException>(() => CardCollectionReader.ResolveRegisteredModdedSave([registered, stale], virtualize, File.Exists));
-            Expect<InvalidOperationException>(() => CardCollectionReader.ResolveRegisteredModdedSave([registered], virtualize, File.Exists));
+            Expect<InvalidOperationException>(() => CardCollectionReader.FindRegisteredModdedSave([registered, stale], virtualize, File.Exists));
+            Check(CardCollectionReader.FindRegisteredModdedSave([], virtualize, File.Exists) is null
+                && CardCollectionReader.FindRegisteredModdedSave([registered], virtualize, File.Exists) is null, "Missing save setup was treated as a conflict.");
             await File.WriteAllBytesAsync(shadowSave, [1]);
-            Check(CardCollectionReader.ResolveRegisteredModdedSave([registered, registered + Path.DirectorySeparatorChar],
+            Check(CardCollectionReader.FindRegisteredModdedSave([registered, registered + Path.DirectorySeparatorChar],
                 virtualize, File.Exists) == shadowSave, "A single virtual save should be selected.");
             await File.WriteAllBytesAsync(liveSave, [1]);
-            Expect<InvalidOperationException>(() => CardCollectionReader.ResolveRegisteredModdedSave([registered], virtualize, File.Exists));
-            Check(CardCollectionReader.ResolveRegisteredModdedSave([registered], _ => null, File.Exists) == liveSave,
+            Expect<InvalidOperationException>(() => CardCollectionReader.FindRegisteredModdedSave([registered], virtualize, File.Exists));
+            Check(CardCollectionReader.FindRegisteredModdedSave([registered], _ => null, File.Exists) == liveSave,
                 "A single physical save should be selected.");
         });
 
@@ -310,6 +311,177 @@ internal static class SessionChecks
             current = await store.LoadAsync();
             Check(current.SpeedyMode && current.SkipSplashScreens && current.RestoreOriginalAspectRatio
                 && current.ModdedJoeyMods == new EditedJoeyOptions(false, false, true), "Stock and edited Joey options leaked into each other.");
+        });
+
+        if (OperatingSystem.IsWindows())
+        foreach (var scenario in new[] { "clean", "virtual", "restart", "conflict", "existing-private", "failed-start", "empty-exit", "save-appeared" })
+        await run($"Modded Joey first-run save setup with no stock installations ({scenario})", async () =>
+        {
+            var root = Path.Combine(fixtures, "joey-setup-" + scenario);
+            var edited = Installation(root, "edited", "joey");
+            var folder = Path.GetDirectoryName(edited.ExecutablePath)!;
+            var data = Path.Combine(root, "profiles-data");
+            var privateDirectory = Path.Combine(data, "profiles", PlayerProfiles.ModdedId);
+            var privateSave = Path.Combine(privateDirectory, "system.dat");
+            var registered = Path.Combine(root, "Yu-Gi-Oh! Power of Chaos Common");
+            var physical = Path.Combine(registered, "system.dat");
+            var shadow = Path.Combine(root, "virtual", "system.dat");
+            var live = scenario == "virtual" ? shadow : physical;
+            var slot = CollectionFixtures.Slot(1);
+            var initial = CollectionFixtures.Save([(slot, (byte)2)]);
+            Directory.CreateDirectory(Path.GetDirectoryName(live)!);
+            IReadOnlyList<string> registrations = scenario == "virtual" ? [registered] : [];
+            var registryReads = 0;
+            var reader = new CardCollectionReader(_ => registrations.Select(directory =>
+                Path.Combine(directory, "system.dat") == physical && File.Exists(shadow) ? shadow : Path.Combine(directory, "system.dat")),
+                key =>
+                {
+                    if (key != "CommonDir") return [];
+                    if (scenario == "save-appeared" && ++registryReads == 3) File.WriteAllBytes(live, initial);
+                    return registrations;
+                }, path => path == physical ? shadow : null);
+            var lease = new TemporaryCollectionService(Path.Combine(root, "lease"), reader, () => false);
+            var starter = new NativeStarterCards([slot], new Dictionary<int, (byte, byte)> { [slot] = (1, 1) });
+            var profiles = new PlayerProfiles(lease, data, reader, (_, _) => scenario is "failed-start" or "empty-exit" ? starter
+                : throw new InvalidOperationException("The game should supply the initial save."));
+            var clock = new ManualClock();
+            var settings = new LauncherSettings { ModdedJoeyDirectory = folder, ModdedJoeyMods = new(true, true, true) };
+            var runner = new FakeRunner(failStart: scenario == "failed-start");
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Directory.CreateDirectory(data);
+            var playerTime = """{"Totals":{"yugi":42}}""";
+            var playerTimePath = Path.Combine(data, "playtime.json");
+            await File.WriteAllTextAsync(playerTimePath, playerTime);
+            var priorSeconds = 0;
+            if (scenario is "restart" or "existing-private")
+            {
+                priorSeconds = 11;
+                Directory.CreateDirectory(privateDirectory);
+                await File.WriteAllTextAsync(Path.Combine(privateDirectory, "installation.json"),
+                    JsonSerializer.Serialize(new { Folder = folder, Name = "Modded", Active = false }));
+                await File.WriteAllTextAsync(Path.Combine(privateDirectory, "playtime.json"), """{"Totals":{"joey":11}}""");
+            }
+            if (scenario == "existing-private") await File.WriteAllBytesAsync(privateSave, initial);
+
+            await using (var sessions = MakeSessions(runner))
+            {
+                sessions.SessionsChanged += (_, _) => { if (!sessions.AnyRunning) finished.TrySetResult(); };
+                if (scenario == "existing-private")
+                {
+                    var blocked = await sessions.LaunchModdedJoeyAsync(settings);
+                    Check(!blocked.Success && runner.Starts == 0 && blocked.Error?.Contains("existing launcher save was preserved") == true,
+                        "A missing registered save restarted setup despite an existing private save.");
+                    Check(initial.SequenceEqual(await File.ReadAllBytesAsync(privateSave))
+                        && await sessions.GetModdedJoeyPlaytimeSecondsAsync() == priorSeconds, "A blocked launch changed saved progress.");
+                    return;
+                }
+                if (scenario == "conflict")
+                {
+                    // An unregistered native fallback can already contain someone's game data.
+                    await File.WriteAllBytesAsync(physical, initial);
+                    var blocked = await sessions.LaunchModdedJoeyAsync(settings);
+                    Check(!blocked.Success && runner.Starts == 0 && blocked.Error?.Contains("existing save outside") == true,
+                        "First-run setup ignored an existing unregistered save.");
+                    registrations = [Path.Combine(root, "stale-registration")];
+                    blocked = await sessions.LaunchModdedJoeyAsync(settings);
+                    Check(!blocked.Success && runner.Starts == 0 && blocked.Error?.Contains("existing save outside") == true,
+                        "A stale registration hid a native fallback save from the first-run guard.");
+                    registrations = [registered, Path.Combine(root, "other")];
+                    blocked = await sessions.LaunchModdedJoeyAsync(settings);
+                    Check(!blocked.Success && runner.Starts == 0 && blocked.Error?.Contains("different Windows shared save folders") == true
+                        && blocked.Error.Contains(registrations[0], StringComparison.Ordinal) && blocked.Error.Contains(registrations[1], StringComparison.Ordinal),
+                        "First-run setup attempted to resolve a genuine storage conflict.");
+                    Check(initial.SequenceEqual(await File.ReadAllBytesAsync(physical)) && !File.Exists(privateSave),
+                        "An ambiguous launch modified a save.");
+                    return;
+                }
+                if (scenario == "save-appeared")
+                {
+                    var blocked = await sessions.LaunchModdedJoeyAsync(settings);
+                    Check(!blocked.Success && runner.Starts == 0 && initial.SequenceEqual(await File.ReadAllBytesAsync(live)),
+                        "A save created after preflight was used to start setup.");
+                    return;
+                }
+                if (scenario is "failed-start" or "empty-exit")
+                {
+                    var attempt = await sessions.LaunchModdedJoeyAsync(settings);
+                    if (scenario == "empty-exit")
+                    {
+                        Check(attempt.Success, attempt.Error ?? "The empty-exit process did not start.");
+                        clock.Advance(TimeSpan.FromSeconds(37));
+                        runner.Process.Complete();
+                        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Check(sessions.LastWarning == PlayerProfiles.ModdedSetupIncomplete
+                            && await sessions.GetModdedJoeyPlaytimeSecondsAsync() == 37 && !File.Exists(privateSave),
+                            "An exit without a save lost the time or retained unverified progress.");
+                    }
+                    else Check(!attempt.Success && runner.Starts == 1 && !sessions.AnyRunning && !File.Exists(privateSave),
+                        "A failed process was recorded as a setup session.");
+                    await File.WriteAllBytesAsync(live, initial);
+                    registrations = [registered];
+                    settings.ModdedJoeyMods = new();
+                    var laterRunner = new FakeRunner();
+                    await using var later = MakeSessions(laterRunner);
+                    var laterFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    later.SessionsChanged += (_, _) => { if (!later.AnyRunning) laterFinished.TrySetResult(); };
+                    var laterResult = await later.LaunchModdedJoeyAsync(settings);
+                    Check(laterResult.Success && laterResult.Notice is null
+                        && CollectionSave.ReadQuantities(await File.ReadAllBytesAsync(live))[slot] == 1,
+                        "A save created after the failed or empty modded session was imported as setup progress.");
+                    laterRunner.Process.Complete();
+                    await laterFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Check(initial.SequenceEqual(await File.ReadAllBytesAsync(live))
+                        && File.ReadAllText(playerTimePath) == playerTime, "The later session did not preserve the existing save and playtime.");
+                    return;
+                }
+                var started = await sessions.LaunchModdedJoeyAsync(settings);
+                Check(started.Success && started.Notice?.Contains("setting up its save") == true, started.Error ?? "Setup notice was missing.");
+                Check(runner.Plan?.FileName == edited.ExecutablePath && runner.Plan.WorkingDirectory == folder
+                    && runner.Plan.ArgumentList.SequenceEqual(new[] { "-speedy" }), "Setup did not use native Joey in its edited folder.");
+                Check(!File.Exists(privateSave) && !File.Exists(Path.Combine(lease.VaultDirectory + "-player-profiles", "session.json")),
+                    "First-run setup unexpectedly mounted a save.");
+                Check(!File.Exists(live), "The launcher created a save that Joey should generate.");
+                await File.WriteAllBytesAsync(live, initial); // Synthetic native save and registration.
+                registrations = [registered];
+                clock.Advance(TimeSpan.FromSeconds(37));
+                if (scenario != "restart")
+                {
+                    runner.Process.Complete();
+                    await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Check(initial.SequenceEqual(await File.ReadAllBytesAsync(privateSave)), "First-run progress was not retained.");
+                }
+            }
+            runner.Process.Complete();
+            Check(initial.SequenceEqual(await File.ReadAllBytesAsync(live)), "First-run capture altered Joey's native save.");
+
+            var resumed = new FakeRunner();
+            await using var next = MakeSessions(resumed);
+            var nextFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            next.SessionsChanged += (_, _) => { if (!next.AnyRunning) nextFinished.TrySetResult(); };
+            Check(await next.GetModdedJoeyPlaytimeSecondsAsync() == priorSeconds + 37, "Setup lost existing or first-run playtime.");
+            settings.ModdedJoeyMods = new();
+            var nextStart = await next.LaunchModdedJoeyAsync(settings);
+            Check(nextStart.Success && nextStart.Notice is null, nextStart.Error ?? "Setup did not complete on retry.");
+            Check(initial.SequenceEqual(await File.ReadAllBytesAsync(live)), "The next session did not use cards from the first run.");
+            var progressed = CollectionSave.CreateUnlocked(initial, [CollectionFixtures.Slot(200)]);
+            await File.WriteAllBytesAsync(live, progressed);
+            clock.Advance(TimeSpan.FromSeconds(63));
+            resumed.Process.Complete();
+            await nextFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(initial.SequenceEqual(await File.ReadAllBytesAsync(live)) && progressed.SequenceEqual(await File.ReadAllBytesAsync(privateSave)),
+                "The next session failed to preserve native and managed saves independently.");
+            Check(await next.GetModdedJoeyPlaytimeSecondsAsync() == priorSeconds + 100
+                && await File.ReadAllTextAsync(playerTimePath) == playerTime, "Modded playtime mixed with Player playtime.");
+
+            GameSessionService MakeSessions(FakeRunner runGame) => new(data, runGame, clock, TimeSpan.FromHours(1),
+                temporaryCollections: lease, profiles: profiles)
+            {
+                InspectEditedJoeyAsync = (_, stockGames, _) =>
+                {
+                    Check(stockGames.Count == 0, "Test should have only the edited game configured.");
+                    return Task.FromResult(edited);
+                }
+            };
         });
 
         if (OperatingSystem.IsWindows())
@@ -555,7 +727,7 @@ internal static class SessionChecks
         throw new InvalidOperationException("Expected " + typeof(T).Name);
     }
 
-    private sealed class FakeRunner : IGameProcessRunner
+    private sealed class FakeRunner(bool failStart = false) : IGameProcessRunner
     {
         public int Starts { get; private set; }
         public ProcessStartInfo? Plan { get; private set; }
@@ -563,6 +735,7 @@ internal static class SessionChecks
         public IGameProcess Start(ProcessStartInfo startInfo)
         {
             Starts++;
+            if (failStart) throw new System.ComponentModel.Win32Exception("Synthetic process start failure.");
             Plan = startInfo;
             return Process;
         }

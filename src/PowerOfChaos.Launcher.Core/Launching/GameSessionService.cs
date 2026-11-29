@@ -39,7 +39,7 @@ public sealed class GameSessionService : IAsyncDisposable
     }
 
     private sealed record ActiveSession(string GameId, string ProfileId, IGameProcess Process, long StartedTimestamp, long PreviousSeconds,
-        PlaytimeData Playtime, IReadOnlyList<GameInstallation> Installations, IAsyncDisposable CollectionLease);
+        PlaytimeData Playtime, IReadOnlyList<GameInstallation> Installations, IAsyncDisposable CollectionLease, ModdedSaveSetup? ModdedSetup);
     private readonly string _file;
     private readonly IGameProcessRunner _runner;
     private readonly IGameLaunchPreparer _preparer;
@@ -55,6 +55,7 @@ public sealed class GameSessionService : IAsyncDisposable
     private Task? _monitor;
     private volatile bool _disposed;
     private const long MaximumSeconds = 100L * 366 * 24 * 60 * 60;
+    private const string ModdedSetupFailure = "Modded Joey’s new save could not be adopted. The game’s save was left in place.";
 
     public GameSessionService(string? dataDirectory = null, IGameProcessRunner? runner = null,
         TimeProvider? clock = null, TimeSpan? checkpointInterval = null, IGameLaunchPreparer? preparer = null,
@@ -144,6 +145,7 @@ public sealed class GameSessionService : IAsyncDisposable
         using var preparationCancellation = pendingCancellation;
         var enteredGate = false;
         var mountingStarted = false;
+        ModdedSaveSetup? moddedSetup = null;
         string? notice = null;
         IAsyncDisposable? collectionLease = null;
         try
@@ -171,10 +173,14 @@ public sealed class GameSessionService : IAsyncDisposable
             ProcessStartInfo plan;
             if (modded)
             {
+                _profiles!.Recover(installations);
+                moddedSetup = _profiles.PrepareModdedJoey(installation, installations);
                 var workingDirectory = Path.GetDirectoryName(installation.ExecutablePath)!;
                 var editedOptions = new GameModOptions(editedMods.SkipSplashScreens, editedMods.SkipCharacterInteractions);
                 var executable = installation.ExecutablePath;
-                if (editedOptions.BinaryModsEnabled)
+                if (moddedSetup is not null)
+                    notice = "Modded Joey is setting up its save. Quit the game normally to finish setup.";
+                else if (editedOptions.BinaryModsEnabled)
                 {
                     if (ExternalCardTools.HasOtherLaunchDlls(workingDirectory))
                         notice = "Modded Joey kept its own DLL setup. Only Speedy mode can be added to this setup.";
@@ -196,21 +202,27 @@ public sealed class GameSessionService : IAsyncDisposable
                 var executable = await _preparer.PrepareExecutableAsync(installation, options, preparationCancellation.Token);
                 plan = LaunchPlan.CreatePrepared(installation, launchSettings, executable);
             }
-            if (modded)
-            {
-                _profiles!.Recover(installations);
-                _profiles.BindModdedJoey(Path.GetDirectoryName(installation.ExecutablePath)!, installations);
-            }
             var data = await LoadPlaytimeAsync(profileId, forLaunch: true);
             // Check that tracking can be persisted before starting an external application.
             await SavePlaytimeAsync(profileId, data);
-            mountingStarted = _profiles is not null;
+            mountingStarted = _profiles is not null && moddedSetup is null;
             preparationCancellation.Token.ThrowIfCancellationRequested();
-            _profiles?.Mount(profileId, installation, installations, preparationCancellation.Token);
+            if (mountingStarted) _profiles!.Mount(profileId, installation, installations, preparationCancellation.Token);
+            if (moddedSetup is not null) _profiles!.ConfirmModdedSetup(installation, moddedSetup);
             var process = _runner.Start(plan);
+            if (modded && (LastWarning == PlayerProfiles.ModdedSetupIncomplete
+                || LastWarning?.StartsWith(ModdedSetupFailure, StringComparison.Ordinal) == true)) LastWarning = null;
             _active = new ActiveSession(installation.GameId, profileId, process, _clock.GetTimestamp(),
-                data.Totals.GetValueOrDefault(installation.GameId), data, installations, collectionLease);
+                data.Totals.GetValueOrDefault(installation.GameId), data, installations, collectionLease, moddedSetup);
             collectionLease = null; // The monitor now owns the cross-launcher session lease.
+            if (moddedSetup is not null)
+            {
+                try { _profiles!.MarkModdedSetupStarted(moddedSetup); }
+                catch (Exception exception) when (IsStorageException(exception) || exception is InvalidOperationException)
+                {
+                    LastWarning = "Modded Joey started. Keep the launcher open until Joey exits to finish save setup.";
+                }
+            }
             data.ActiveGameId = installation.GameId;
             data.LastCheckpointUtc = _clock.GetUtcNow();
             try { await SavePlaytimeAsync(profileId, data); }
@@ -279,7 +291,11 @@ public sealed class GameSessionService : IAsyncDisposable
             await checkpointCancellation.CancelAsync();
             try
             {
-                if (exited) RecoverProfile(session.Installations);
+                if (exited)
+                {
+                    if (session.ModdedSetup is { } setup) FinishModdedSaveSetup(setup, session.Installations);
+                    else RecoverProfile(session.Installations);
+                }
                 await RecordAsync(session, true);
             }
             finally
@@ -299,6 +315,19 @@ public sealed class GameSessionService : IAsyncDisposable
         catch (Exception exception) when (IsStorageException(exception) || exception is InvalidOperationException)
         {
             LastWarning = "Profile recovery is pending. Close all games and reopen the launcher. " + exception.Message;
+        }
+    }
+
+    private void FinishModdedSaveSetup(ModdedSaveSetup setup, IReadOnlyList<GameInstallation> installations)
+    {
+        try
+        {
+            if (_profiles?.CompleteModdedJoeySetup(setup, installations) is { } warning) LastWarning = warning;
+        }
+        catch (Exception exception) when (IsStorageException(exception) || exception is InvalidOperationException
+            or ArgumentException or NotSupportedException)
+        {
+            LastWarning = ModdedSetupFailure + " " + exception.Message;
         }
     }
 

@@ -13,6 +13,8 @@ public sealed record PlayerProfileSelection(string ActiveId, IReadOnlyList<Playe
     public PlayerProfile Active => Profiles.Single(profile => profile.Id == ActiveId);
 }
 
+internal sealed record ModdedSaveSetup(string Folder, IReadOnlyList<string> Targets);
+
 /// <summary>Owns launcher profiles and preserves the stock shared save during an alternate profile's session.</summary>
 public sealed class PlayerProfiles
 {
@@ -22,8 +24,13 @@ public sealed class PlayerProfiles
     internal const string ModdedId = "modded";
     public const int MaximumNameLength = 32;
     private const int MaximumMetadataBytes = 16384;
+    // Eight registry candidates plus the working directory, with an inside/parent path and virtual copy each,
+    // plus the registered common directory and its virtual copy.
+    private const int MaximumModdedSetupTargets = 38;
     private const string ModdedSaveReviewMessage =
         "The regular collection was restored. The last Modded Joey save needs review before it can be used again.";
+    internal const string ModdedSetupIncomplete =
+        "Modded Joey did not create a registered save. Reach the main menu and quit the game normally to finish setup.";
     private readonly string _dataDirectory;
     private readonly string _profileDirectory;
     private readonly string _journalDirectory;
@@ -184,28 +191,121 @@ public sealed class PlayerProfiles
             throw new InvalidOperationException("Your Modded Joey save belongs to another Joey folder. Select that folder to keep using it.");
     }
 
-    /// <summary>Call under the shared game lease after the edited folder has passed validation.</summary>
-    internal void BindModdedJoey(string folder, IReadOnlyList<GameInstallation> games)
+    /// <summary>Returns the verified setup paths when Joey must initialize a save. Call under the shared game lease.</summary>
+    internal ModdedSaveSetup? PrepareModdedJoey(GameInstallation game, IReadOnlyList<GameInstallation> games)
+    {
+        var folder = Path.GetDirectoryName(game.ExecutablePath)!;
+        var bound = CheckModdedSaveBinding(folder);
+        if (_collections.FindModdedSave(games) is { } nativeSave)
+        {
+            if (bound?.SetupTargets is { } pending) FinishModdedSetup(bound, nativeSave, pending);
+            else if (bound is null) WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, "Modded", Active: false));
+            return null;
+        }
+        if (File.Exists(SavePath(ModdedId)))
+            throw new InvalidOperationException("Modded Joey's registered save is missing. Its existing launcher save was preserved.");
+        var targets = _collections.ModdedSaveSetupTargets(game);
+        if (bound?.SetupTargets is { } pendingTargets)
+        {
+            if (targets.Except(pendingTargets, StringComparer.OrdinalIgnoreCase).Any())
+                throw new InvalidOperationException("Modded Joey's save location changed during first-run setup.");
+            targets = pendingTargets;
+        }
+        if (targets.Count is < 1 or > MaximumModdedSetupTargets)
+            throw new InvalidDataException("The Modded profile’s Joey folder could not be verified.");
+        var binding = bound ?? new ModdedInstallation(folder, "Modded", Active: false);
+        _ = EncodeMetadata(binding with { SetupTargets = targets });
+        // Keep the save/playtime folder binding, but only persist setup targets after the process starts.
+        if (bound is null) WriteMetadata(ModdedFolderPath, binding);
+        return new(folder, targets);
+    }
+
+    internal void ConfirmModdedSetup(GameInstallation game, ModdedSaveSetup setup)
+    {
+        if (_collections.ModdedSaveSetupTargets(game).Except(setup.Targets, StringComparer.OrdinalIgnoreCase).Any())
+            throw new InvalidOperationException("Modded Joey's save location changed during first-run setup.");
+        _shared.EnsureNoGame();
+    }
+
+    internal void MarkModdedSetupStarted(ModdedSaveSetup setup)
+    {
+        var bound = ReadSetupBinding(setup);
+        if (bound.SetupTargets is null)
+        {
+            WriteMetadata(ModdedFolderPath, bound with { SetupTargets = setup.Targets });
+        }
+    }
+
+    internal string? CompleteModdedJoeySetup(ModdedSaveSetup setup, IReadOnlyList<GameInstallation> games)
+    {
+        var bound = ReadSetupBinding(setup);
+        // The launcher observed this process exit. Resolve its save now, without leaving a marker
+        // that could attribute a file created later by another game to this session.
+        if (bound.SetupTargets is not null)
+        {
+            bound = bound with { SetupTargets = null };
+            WriteMetadata(ModdedFolderPath, bound);
+        }
+        var nativeSave = _collections.FindModdedSave(games);
+        if (nativeSave is null) return ModdedSetupIncomplete;
+        FinishModdedSetup(bound, nativeSave, setup.Targets);
+        return null;
+    }
+
+    private ModdedInstallation ReadSetupBinding(ModdedSaveSetup setup)
+    {
+        var bound = ReadModded() ?? throw new InvalidDataException("The Modded profile’s Joey folder could not be verified.");
+        RequireBoundModdedFolder(bound, setup.Folder);
+        return bound;
+    }
+
+    private void FinishModdedSetup(ModdedInstallation bound, string nativeSave, IReadOnlyList<string> targets)
+    {
+        if (!targets.Any(path => PathsEqual(path, nativeSave)))
+            throw new InvalidOperationException("Modded Joey's save location changed during first-run setup.");
+        _shared.EnsureNoGame();
+        using var live = TemporaryCollectionService.OpenTarget(nativeSave);
+        var save = SavePath(ModdedId);
+        if (PathsEqual(nativeSave, save)) throw new InvalidDataException("The profile file and shared save must be separate.");
+        var initial = TemporaryCollectionService.ReadSave(live);
+        if (File.Exists(save))
+        {
+            // A restart after the private copy was committed can finish the metadata update without replacing it.
+            using var previous = TemporaryCollectionService.OpenTarget(save);
+            if (!CollectionSave.SameProfileIdentity(initial, TemporaryCollectionService.ReadSave(previous)))
+                throw new InvalidDataException("The shared save identity changed after this profile was created.");
+        }
+        else
+        {
+            EnsureParent(save);
+            _shared.AtomicWrite(save, initial, overwrite: false);
+        }
+        if (bound.SetupTargets is not null) WriteMetadata(ModdedFolderPath, bound with { SetupTargets = null });
+    }
+
+    private ModdedInstallation? CheckModdedSaveBinding(string folder)
     {
         RequireTemporaryOff();
         if (ReadMetadataIfPresent<ModdedSaveIssue>(ModdedReviewPath) is not null)
             throw new InvalidOperationException(ModdedSaveReviewMessage);
-        _ = _collections.ResolveModdedSave(games);
         if (ReadModded() is { } bound)
         {
             RequireBoundModdedFolder(bound, folder);
-            return;
+            return bound;
         }
         if (File.Exists(SavePath(ModdedId)) || File.Exists(PlaytimePath(ModdedId)))
             throw new InvalidDataException("The previous Modded save still exists without a verified Joey folder.");
-        WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, "Modded", Active: false));
+        return null;
     }
 
     private ModdedInstallation? ReadModded()
     {
         var profile = ReadMetadataIfPresent<ModdedInstallation>(ModdedFolderPath);
         if (profile is not null && (profile.Folder is null || !Path.IsPathFullyQualified(profile.Folder)
-            || profile.Name is not { Length: > 0 and <= MaximumNameLength } || profile.Name.Any(char.IsControl)))
+            || profile.Name is not { Length: > 0 and <= MaximumNameLength } || profile.Name.Any(char.IsControl)
+            || profile.SetupTargets is { } targets && (targets.Count is < 1 or > MaximumModdedSetupTargets || targets.Any(path =>
+                string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path)
+                || !string.Equals(Path.GetFileName(path), "system.dat", StringComparison.OrdinalIgnoreCase)))))
             throw new InvalidDataException("The Modded profile’s Joey folder could not be verified.");
         return profile;
     }
@@ -214,16 +314,21 @@ public sealed class PlayerProfiles
     internal void Mount(string profileId, GameInstallation game, IReadOnlyList<GameInstallation> games, CancellationToken token)
     {
         Recover(games);
+        string? moddedTarget = null;
         if (profileId == ModdedId)
         {
             if (game.GameId != "joey") throw new InvalidOperationException("The Modded Joey save can only be used with Joey.");
-            BindModdedJoey(Path.GetDirectoryName(game.ExecutablePath)!, games);
+            var folder = Path.GetDirectoryName(game.ExecutablePath)!;
+            var bound = CheckModdedSaveBinding(folder);
+            if (bound?.SetupTargets is not null) throw new InvalidOperationException(ModdedSetupIncomplete);
+            moddedTarget = _collections.FindModdedSave(games) ?? throw new InvalidOperationException(ModdedSetupIncomplete);
+            if (bound is null) WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, "Modded", Active: false));
         }
         else if (!Read().Profiles.Any(p => p.Id == profileId)) throw new InvalidOperationException("This profile no longer exists.");
         if (profileId == BaseId) return;
         if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Separate game profiles are currently supported on Windows.");
         RequireTemporaryOff();
-        var target = profileId == ModdedId ? _collections.ResolveModdedSave(games) : _collections.ResolveActiveSave(games);
+        var target = moddedTarget ?? _collections.ResolveActiveSave(games);
         var save = SavePath(profileId);
         if (PathsEqual(target, save)) throw new InvalidDataException("The profile file and shared save must be separate.");
         using var live = TemporaryCollectionService.OpenTarget(target);
@@ -367,8 +472,16 @@ public sealed class PlayerProfiles
 
     private void WriteMetadata<T>(string path, T value)
     {
+        var bytes = EncodeMetadata(value);
         EnsureParent(path);
-        _shared.AtomicWrite(path, JsonSerializer.SerializeToUtf8Bytes(value));
+        _shared.AtomicWrite(path, bytes);
+    }
+
+    private static byte[] EncodeMetadata<T>(T value)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+        if (bytes.Length > MaximumMetadataBytes) throw new InvalidDataException("Invalid profile metadata.");
+        return bytes;
     }
 
     private static void EnsureParent(string path)
@@ -399,5 +512,5 @@ public sealed class PlayerProfiles
 
     private sealed record MountJournal(string Generation, string Phase, string Target, string ProfileSave, string OriginalHash, string InitialHash);
     private sealed record ModdedSaveIssue(string Generation);
-    private sealed record ModdedInstallation(string Folder, string Name, bool Active);
+    private sealed record ModdedInstallation(string Folder, string Name, bool Active, IReadOnlyList<string>? SetupTargets = null);
 }

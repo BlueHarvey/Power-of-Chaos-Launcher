@@ -158,6 +158,26 @@ internal static class Program
                     && File.Exists(Path.Combine(bin, "card_id.bin")), "The invalid copy was added or its loose data was removed.");
             });
 
+            if (OperatingSystem.IsWindows()) Check("Play Modded Joey is available without a stock game or shared save", () =>
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var settings = (LauncherSettings)typeof(MainWindow).GetField("_settings", flags)!.GetValue(window)!;
+                var refresh = typeof(MainWindow).GetMethod("RefreshModControls", flags)!;
+                settings.ModdedJoeyDirectory = Path.Combine(runRoot, "synthetic edited Joey");
+                try
+                {
+                    refresh.Invoke(window, null);
+                    Require(CardCount(window) == 0
+                        && Find<Border>(window, "ModdedJoeyGame").IsEffectivelyVisible
+                        && Find<Button>(window, "PlayModdedJoeyButton").IsEnabled, "The Play button still requires a stock setup.");
+                }
+                finally
+                {
+                    settings.ModdedJoeyDirectory = null;
+                    refresh.Invoke(window, null);
+                }
+            });
+
             var parent = Path.Combine(runRoot, "synthetic installations");
             WriteGame(Nested(parent, "Yugi", 2), "yugi_pc.exe");
             WriteGame(Nested(parent, "Kaiba", 3), "kaiba_pc.exe");
@@ -789,7 +809,7 @@ internal static class Program
                 var help = window.OwnedWindows.Single(child => child.Title == "Card editor and Modded Joey help");
                 var paragraphs = help.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text ?? "").ToArray();
                 Require(paragraphs.Any(text => text.Contains("folder picker", StringComparison.Ordinal))
-                    && paragraphs.Any(text => text.Contains("its own save and playtime", StringComparison.Ordinal)),
+                    && paragraphs.Any(text => text.Contains("quit normally to finish setup", StringComparison.Ordinal)),
                     "The help did not explain setup or save separation.");
                 help.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Close"))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
