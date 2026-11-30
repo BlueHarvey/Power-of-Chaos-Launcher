@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.Versioning;
 using System.Security;
+using System.Security.Principal;
 using Microsoft.Win32;
 using PowerOfChaos.Launcher.Core.Storage;
 
@@ -10,11 +11,13 @@ namespace PowerOfChaos.Launcher.Core.Collections;
 public sealed class CardCollectionReader
 {
     private const string CommonFolder = "Yu-Gi-Oh! Power of Chaos Common";
+    private const string NativeSystemKey = @"KONAMI\Yu-Gi-Oh! Power Of Chaos\system";
     internal const string ConflictingModdedSaveFolders =
         "Modded Joey found different Windows shared save folders. Resolve the Windows save locations before playing.\n{0}";
     private readonly Func<IReadOnlyList<GameInstallation>, IEnumerable<string>> _findSaves;
     private readonly Func<string, IReadOnlyList<string>>? _readModdedDirectories;
     private readonly Func<string, string?>? _moddedVirtualPath;
+    private readonly Func<bool> _moddedCanVirtualize = () => true;
 
     public CardCollectionReader(Func<IReadOnlyList<GameInstallation>, IEnumerable<string>>? findSaves = null)
     {
@@ -23,14 +26,17 @@ public sealed class CardCollectionReader
         {
             _readModdedDirectories = ReadModdedDirectories;
             _moddedVirtualPath = VirtualizedPath;
+            _moddedCanVirtualize = UsesLegacyRegistryVirtualization;
         }
     }
 
     internal CardCollectionReader(Func<IReadOnlyList<GameInstallation>, IEnumerable<string>> findSaves,
-        Func<string, IReadOnlyList<string>> readModdedDirectories, Func<string, string?> moddedVirtualPath) : this(findSaves)
+        Func<string, IReadOnlyList<string>> readModdedDirectories, Func<string, string?> moddedVirtualPath,
+        Func<bool>? moddedCanVirtualize = null) : this(findSaves)
     {
         _readModdedDirectories = readModdedDirectories;
         _moddedVirtualPath = moddedVirtualPath;
+        if (moddedCanVirtualize is not null) _moddedCanVirtualize = moddedCanVirtualize;
     }
 
     public Task<CollectionSnapshot> ReadAsync(IReadOnlyList<GameInstallation> installations,
@@ -56,10 +62,19 @@ public sealed class CardCollectionReader
         return TemporaryCollectionService.ValidateTargetPath(candidates[0]);
     }
 
-    internal string? FindModdedSave(IReadOnlyList<GameInstallation> games)
+    internal string? FindModdedSave(IReadOnlyList<GameInstallation> games, string? selectedSave = null)
     {
-        if (_readModdedDirectories is null) return ResolveActiveSave(games);
-        return FindRegisteredModdedSave(_readModdedDirectories("CommonDir"), _moddedVirtualPath!, SaveExists);
+        var active = _readModdedDirectories is null ? ResolveActiveSave(games)
+            : FindRegisteredModdedSave(_readModdedDirectories("CommonDir"), ModdedVirtualPath, SaveExists);
+        if (selectedSave is not null)
+        {
+            var selection = TemporaryCollectionService.ValidateTargetPath(selectedSave);
+            if (active is null)
+                throw new InvalidOperationException("Joey has no active shared save yet. Use automatic save location to set up a new save.");
+            if (!SavePaths.Equals(active, selection))
+                throw new InvalidOperationException(string.Format("Choose the save that Joey uses. Its active save is {0}", active));
+        }
+        return active;
     }
 
     internal static string? FindRegisteredModdedSave(IReadOnlyList<string> configuredDirectories,
@@ -89,7 +104,7 @@ public sealed class CardCollectionReader
             var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(install));
             if (parent is not null) folders.Add(Path.Combine(parent, CommonFolder));
         }
-        var targets = folders.SelectMany(folder => ModdedSavePaths(folder, _moddedVirtualPath!))
+        var targets = folders.SelectMany(folder => ModdedSavePaths(folder, ModdedVirtualPath))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (targets.Any(SaveExists))
             throw new InvalidOperationException("Modded Joey found an existing save outside its registered save location. First-run setup left it untouched.");
@@ -113,6 +128,8 @@ public sealed class CardCollectionReader
             yield return TemporaryCollectionService.ValidateTargetPath(virtualized);
     }
 
+    private string? ModdedVirtualPath(string path) => _moddedCanVirtualize() ? _moddedVirtualPath!(path) : null;
+
     private static bool SaveExists(string path)
     {
         try
@@ -132,6 +149,16 @@ public sealed class CardCollectionReader
         if (existing.Length != 0)
             return existing.Length == 1 && MatchesRecoveryTarget(existing[0], target);
         return candidates.Any(path => MatchesRecoveryTarget(path, target));
+    }
+
+    internal bool IsModdedRecoveryTarget(IReadOnlyList<GameInstallation> games, string target)
+    {
+        if (_readModdedDirectories is null) return IsRecoveryTarget(games, target);
+        var configured = _readModdedDirectories("CommonDir");
+        var active = FindRegisteredModdedSave(configured, ModdedVirtualPath, SaveExists);
+        if (active is not null) return SavePaths.Equals(active, target);
+        var directory = SingleModdedDirectory(configured);
+        return directory is not null && ModdedSavePaths(directory, ModdedVirtualPath).Contains(target, SavePaths);
     }
 
     private static bool MatchesRecoveryTarget(string candidate, string target) => SavePaths.Equals(candidate, target)
@@ -292,9 +319,37 @@ public sealed class CardCollectionReader
             Environment.Is64BitOperatingSystem);
 
     [SupportedOSPlatform("windows")]
-    private static IReadOnlyList<string> ReadModdedDirectories(string valueName) =>
-        ReadCommonDirectories((hive, view, path) => ReadRegistryDirectory(hive, view, path, valueName, allowUnavailable: false),
-            Environment.Is64BitOperatingSystem);
+    private static IReadOnlyList<string> ReadModdedDirectories(string valueName)
+    {
+        object? ReadValue(RegistryHive hive, RegistryView view, string path) =>
+            ReadRegistryDirectory(hive, view, path, valueName, allowUnavailable: false);
+        return valueName == "CommonDir"
+            ? ReadJoeyCommonDirectories(ReadValue, Environment.Is64BitOperatingSystem, UsesLegacyRegistryVirtualization())
+            : ReadCommonDirectories(ReadValue, Environment.Is64BitOperatingSystem);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static IReadOnlyList<string> ReadJoeyCommonDirectories(
+        Func<RegistryHive, RegistryView, string, object?> readValue, bool is64BitOperatingSystem, bool virtualized)
+    {
+        // The verified 32-bit Joey executable opens HKLM's system subkey, never the root key
+        // or a separate HKCU setting. When legacy virtualization applies, its per-user copy takes precedence.
+        var virtualKey = @"SOFTWARE\Classes\VirtualStore\MACHINE\SOFTWARE\"
+            + (is64BitOperatingSystem ? @"WOW6432Node\" : "") + NativeSystemKey;
+        var directory = (virtualized ? readValue(RegistryHive.CurrentUser, RegistryView.Registry64, virtualKey) : null)
+            ?? readValue(RegistryHive.LocalMachine, RegistryView.Registry32, @"SOFTWARE\" + NativeSystemKey);
+        return directory is string path ? [path] : [];
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool UsesLegacyRegistryVirtualization()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!Environment.UserInteractive || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return false;
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var policy = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", writable: false);
+        return !Equals(policy?.GetValue("EnableLUA"), 0) && !Equals(policy?.GetValue("EnableVirtualization"), 0);
+    }
 
     [SupportedOSPlatform("windows")]
     internal static IReadOnlyList<string> ReadCommonDirectories(

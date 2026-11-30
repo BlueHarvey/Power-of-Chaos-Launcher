@@ -122,6 +122,7 @@ public sealed class SettingsStore
         var wine = settings.WineExecutable?.Trim();
         if (string.IsNullOrWhiteSpace(wine) || wine.Length > 4096 || wine.Any(char.IsControl)) wine = "wine";
         var moddedJoey = ValidAbsolutePath(settings.ModdedJoeyDirectory);
+        var moddedSave = ValidAbsolutePath(settings.ModdedJoeySavePath);
         return new LauncherSettings
         {
             SchemaVersion = 1,
@@ -141,6 +142,7 @@ public sealed class SettingsStore
             CollectionSavePath = ValidAbsolutePath(settings.CollectionSavePath),
             CardEditorPath = ValidAbsolutePath(settings.CardEditorPath),
             ModdedJoeyDirectory = moddedJoey,
+            ModdedJoeySavePath = string.Equals(Path.GetFileName(moddedSave), "system.dat", StringComparison.OrdinalIgnoreCase) ? moddedSave : null,
             ModdedJoeyMods = moddedJoey is null ? settings.ModdedJoeyMods : settings.GetModdedJoeyMods(),
             CardLanguage = Collections.CardLanguages.Normalize(settings.CardLanguage)
         };

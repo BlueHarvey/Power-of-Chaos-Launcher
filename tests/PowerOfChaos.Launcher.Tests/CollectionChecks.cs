@@ -228,6 +228,44 @@ internal static class CollectionChecks
         });
         if (OperatingSystem.IsWindows())
         {
+            await run("Modded Joey reads only the effective legacy system CommonDir", () =>
+            {
+                if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+                const string system = @"KONAMI\Yu-Gi-Oh! Power Of Chaos\system";
+                const string machine = @"SOFTWARE\" + system;
+                const string virtualStore = @"SOFTWARE\Classes\VirtualStore\MACHINE\SOFTWARE\";
+                var active = Path.Combine(directory, "Games");
+                var old = Path.Combine(directory, "Program Files (x86)");
+                var virtual32 = Path.Combine(directory, "x86");
+                var values = new Dictionary<(RegistryHive, RegistryView, string), object>
+                {
+                    [(RegistryHive.LocalMachine, RegistryView.Registry32, machine)] = old,
+                    [(RegistryHive.LocalMachine, RegistryView.Registry64, machine)] = "64-bit decoy",
+                    [(RegistryHive.LocalMachine, RegistryView.Registry32, Path.GetDirectoryName(machine)!)] = "root decoy",
+                    [(RegistryHive.CurrentUser, RegistryView.Registry32, machine)] = "unrelated user decoy",
+                    [(RegistryHive.CurrentUser, RegistryView.Registry64, virtualStore + @"WOW6432Node\" + system)] = active,
+                    [(RegistryHive.CurrentUser, RegistryView.Registry64, virtualStore + system)] = virtual32
+                };
+                object? ReadValue(RegistryHive hive, RegistryView view, string key)
+                {
+                    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+                    return values.GetValueOrDefault((hive, view, key));
+                }
+                Require(CardCollectionReader.ReadJoeyCommonDirectories(ReadValue, true, true).SequenceEqual([active]),
+                    "The legacy x86 process did not prefer its virtual CommonDir.");
+                Require(CardCollectionReader.ReadJoeyCommonDirectories(ReadValue, false, true).SequenceEqual([virtual32]),
+                    "The x86 operating system used the 64-bit virtual key layout.");
+                Require(CardCollectionReader.ReadJoeyCommonDirectories(ReadValue, true, false).SequenceEqual([old]),
+                    "A nonvirtualized process picked a virtual or unrelated value.");
+                values.Remove((RegistryHive.CurrentUser, RegistryView.Registry64, virtualStore + @"WOW6432Node\" + system));
+                Require(CardCollectionReader.ReadJoeyCommonDirectories(ReadValue, true, true).SequenceEqual([old]),
+                    "The machine registration did not supply the fallback.");
+                values.Remove((RegistryHive.LocalMachine, RegistryView.Registry32, machine));
+                Require(CardCollectionReader.ReadJoeyCommonDirectories(ReadValue, true, true).Count == 0,
+                    "An unrelated registration looked like an active Joey save.");
+                return Task.CompletedTask;
+            });
+
             await run("per-user registry virtualization shadows machine CommonDir in both legacy views", () =>
             {
                 if (!OperatingSystem.IsWindows()) throw new Program.SkipCheckException("Windows registry fixture requires Windows.");

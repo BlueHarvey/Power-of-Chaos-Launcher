@@ -336,6 +336,13 @@
                 <views:CopyPathButton x:Name="ModdedJoeyPath" IsVisible="False" FontSize="12" />
                 <StackPanel x:Name="ModdedJoeyOptionsPanel" Spacing="5" IsVisible="False">
                   <TextBlock Text="{loc:Tr Text='Modded Joey options'}" FontWeight="SemiBold" />
+                  <WrapPanel>
+                    <Button Classes="secondary" Margin="0,0,8,6" Content="{loc:Tr Text='Choose Modded Joey save'}"
+                            Click="ChooseModdedJoeySave_Click" />
+                    <Button x:Name="ClearModdedJoeySaveButton" Classes="secondary" Margin="0,0,0,6" IsVisible="False"
+                            Content="{loc:Tr Text='Use automatic save location'}" Click="ClearModdedJoeySave_Click" />
+                  </WrapPanel>
+                  <views:CopyPathButton x:Name="ModdedJoeySavePathButton" IsVisible="False" FontSize="12" />
                   <CheckBox x:Name="ModdedJoeySpeedy" Content="{loc:Tr Text='Speedy mode'}" Click="ModdedJoeyOptions_Click" />
                   <CheckBox x:Name="ModdedJoeySkipSplash" Content="{loc:Tr Text='Skip Splash Screens'}" Click="ModdedJoeyOptions_Click" />
                   <CheckBox x:Name="ModdedJoeySkipInteractions" Content="{loc:Tr Text='Skip character interactions'}" Click="ModdedJoeyOptions_Click" />

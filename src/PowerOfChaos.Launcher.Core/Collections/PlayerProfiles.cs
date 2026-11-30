@@ -171,6 +171,9 @@ public sealed class PlayerProfiles
 
     public bool ModdedJoeySaveNeedsReview => File.Exists(ModdedReviewPath);
 
+    public void CheckModdedSavePath(string path, IReadOnlyList<GameInstallation> games) =>
+        _ = _collections.FindModdedSave(games, path);
+
     public void RetryModdedJoeySave(string folder)
     {
         using var gate = OpenForChange();
@@ -192,11 +195,11 @@ public sealed class PlayerProfiles
     }
 
     /// <summary>Returns the verified setup paths when Joey must initialize a save. Call under the shared game lease.</summary>
-    internal ModdedSaveSetup? PrepareModdedJoey(GameInstallation game, IReadOnlyList<GameInstallation> games)
+    internal ModdedSaveSetup? PrepareModdedJoey(GameInstallation game, IReadOnlyList<GameInstallation> games, string? selectedSave = null)
     {
         var folder = Path.GetDirectoryName(game.ExecutablePath)!;
         var bound = CheckModdedSaveBinding(folder);
-        if (_collections.FindModdedSave(games) is { } nativeSave)
+        if (_collections.FindModdedSave(games, selectedSave) is { } nativeSave)
         {
             if (bound?.SetupTargets is { } pending) FinishModdedSetup(bound, nativeSave, pending);
             else if (bound is null) WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, "Modded", Active: false));
@@ -311,7 +314,8 @@ public sealed class PlayerProfiles
     }
 
     /// <summary>Call after acquiring the shared game lease, before invoking the runner.</summary>
-    internal void Mount(string profileId, GameInstallation game, IReadOnlyList<GameInstallation> games, CancellationToken token)
+    internal void Mount(string profileId, GameInstallation game, IReadOnlyList<GameInstallation> games, CancellationToken token,
+        string? selectedModdedSave = null)
     {
         Recover(games);
         string? moddedTarget = null;
@@ -321,7 +325,7 @@ public sealed class PlayerProfiles
             var folder = Path.GetDirectoryName(game.ExecutablePath)!;
             var bound = CheckModdedSaveBinding(folder);
             if (bound?.SetupTargets is not null) throw new InvalidOperationException(ModdedSetupIncomplete);
-            moddedTarget = _collections.FindModdedSave(games) ?? throw new InvalidOperationException(ModdedSetupIncomplete);
+            moddedTarget = _collections.FindModdedSave(games, selectedModdedSave) ?? throw new InvalidOperationException(ModdedSetupIncomplete);
             if (bound is null) WriteMetadata(ModdedFolderPath, new ModdedInstallation(folder, "Modded", Active: false));
         }
         else if (!Read().Profiles.Any(p => p.Id == profileId)) throw new InvalidOperationException("This profile no longer exists.");
@@ -341,10 +345,12 @@ public sealed class PlayerProfiles
             if (!CollectionSave.SameProfileIdentity(original, selected))
                 throw new InvalidDataException("The shared save identity changed after this profile was created.");
         }
+        else if (moddedTarget is not null && selectedModdedSave is not null) selected = original;
         else selected = CollectionSave.CreateFresh(original, _readStarter(game, token));
         token.ThrowIfCancellationRequested();
         _shared.EnsureNoGame();
-        var journal = new MountJournal(Guid.NewGuid().ToString("N"), "mounting", target, save, Hash(original), Hash(selected));
+        var journal = new MountJournal(Guid.NewGuid().ToString("N"), "mounting", target, save, Hash(original), Hash(selected),
+            UsesNativeModdedTarget: moddedTarget is not null);
         var backup = BackupPath(journal);
         EnsureParent(backup);
         _shared.AtomicWrite(backup, original);
@@ -366,7 +372,11 @@ public sealed class PlayerProfiles
         var journal = ReadJournal();
         if (journal is null) return null;
         _shared.EnsureNoGame();
-        if (!_collections.IsRecoveryTarget(games, journal.Target))
+        var modded = PathsEqual(journal.ProfileSave, SavePath(ModdedId));
+        // An interrupted older launch must recover the exact target it selected under the previous rules.
+        var targetVerified = modded && journal.UsesNativeModdedTarget ? _collections.IsModdedRecoveryTarget(games, journal.Target)
+            : _collections.IsRecoveryTarget(games, journal.Target);
+        if (!targetVerified)
             throw new InvalidOperationException("The active shared save changed while a profile was in use.");
         using var backup = TemporaryCollectionService.OpenTarget(BackupPath(journal));
         var original = TemporaryCollectionService.ReadSave(backup);
@@ -381,7 +391,6 @@ public sealed class PlayerProfiles
         }
         if (journal.Phase == "mounting" && current is not null && Hash(current) != journal.InitialHash && Hash(current) != journal.OriginalHash)
             throw new InvalidDataException("The active profile save changed during recovery.");
-        var modded = PathsEqual(journal.ProfileSave, SavePath(ModdedId));
         if (journal.Phase == "playing")
         {
             var preserved = current is not null && PreserveProfile(journal, original, current);
@@ -510,7 +519,8 @@ public sealed class PlayerProfiles
         return normalized;
     }
 
-    private sealed record MountJournal(string Generation, string Phase, string Target, string ProfileSave, string OriginalHash, string InitialHash);
+    private sealed record MountJournal(string Generation, string Phase, string Target, string ProfileSave, string OriginalHash,
+        string InitialHash, bool UsesNativeModdedTarget = false);
     private sealed record ModdedSaveIssue(string Generation);
     private sealed record ModdedInstallation(string Folder, string Name, bool Active, IReadOnlyList<string>? SetupTargets = null);
 }

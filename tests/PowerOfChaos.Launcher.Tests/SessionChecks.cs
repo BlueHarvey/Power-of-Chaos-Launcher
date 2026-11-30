@@ -307,10 +307,84 @@ internal static class SessionChecks
             var current = await store.LoadAsync();
             Check(current.ModdedJoeyMods == new EditedJoeyOptions(true, true, false), "Legacy edited Joey options were lost.");
             current.ModdedJoeyMods = new(false, false, true);
+            var regularSave = Path.Combine(root, "stock", "system.dat");
+            var moddedSave = Path.Combine(root, "modded", "system.dat");
+            current.CollectionSavePath = regularSave;
+            current.ModdedJoeySavePath = moddedSave;
             await store.SaveAsync(current);
             current = await store.LoadAsync();
             Check(current.SpeedyMode && current.SkipSplashScreens && current.RestoreOriginalAspectRatio
                 && current.ModdedJoeyMods == new EditedJoeyOptions(false, false, true), "Stock and edited Joey options leaked into each other.");
+            Check(current.CollectionSavePath == regularSave && current.ModdedJoeySavePath == moddedSave,
+                "The explicit Modded Joey save path was lost or affected the collection setting.");
+            current.ModdedJoeySavePath = Path.Combine(root, "deck.ydc");
+            await store.SaveAsync(current);
+            Check((await store.LoadAsync()).ModdedJoeySavePath is null, "A path to a different file type was retained.");
+        });
+
+        if (OperatingSystem.IsWindows()) await run("Modded Joey cannot select a VirtualStore save when virtualization is disabled", async () =>
+        {
+            var root = Path.Combine(fixtures, "joey-without-virtualization");
+            var activeDirectory = Path.Combine(root, "native");
+            var physical = Path.Combine(activeDirectory, "system.dat");
+            var shadow = Path.Combine(root, "virtual", "system.dat");
+            Directory.CreateDirectory(activeDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(shadow)!);
+            var previous = CollectionFixtures.Save([(CollectionFixtures.Slot(1), (byte)3)]);
+            await File.WriteAllBytesAsync(shadow, previous);
+            var reader = new CardCollectionReader(_ => [shadow], key => key == "CommonDir" ? [activeDirectory] : [],
+                path => path == physical ? shadow : null, moddedCanVirtualize: () => false);
+            Check(reader.FindModdedSave([]) is null, "Automatic lookup accepted an inactive VirtualStore copy.");
+            Expect<InvalidOperationException>(() => reader.FindModdedSave([], shadow));
+            Check(!reader.IsModdedRecoveryTarget([], shadow), "A new journal could target the inactive VirtualStore copy.");
+            await File.WriteAllBytesAsync(physical, previous);
+            Check(reader.FindModdedSave([], physical) == physical, "A valid physical save conflicted with an inactive shadow.");
+            Check(previous.SequenceEqual(await File.ReadAllBytesAsync(shadow)), "The inactive save was changed.");
+        });
+
+        if (OperatingSystem.IsWindows()) await run("v0.4.4 interrupted Modded Joey session recovers its original save and playtime", async () =>
+        {
+            var root = Path.Combine(fixtures, "joey-legacy-journal");
+            var game = Installation(root, "edited", "joey");
+            var data = Path.Combine(root, "profiles-data");
+            var legacyTarget = Path.Combine(root, "legacy", "system.dat");
+            var privateDirectory = Path.Combine(data, "profiles", PlayerProfiles.ModdedId);
+            var privateSave = Path.Combine(privateDirectory, "system.dat");
+            var reader = new CardCollectionReader(_ => [legacyTarget], _ => [], _ => null);
+            var shared = new TemporaryCollectionService(Path.Combine(root, "lease"), reader, () => false);
+            var profiles = new PlayerProfiles(shared, data, reader);
+            var generation = Guid.NewGuid().ToString("N");
+            var backup = Path.Combine(shared.PlayerProfileJournalDirectory, generation, "system.dat");
+            var session = Path.Combine(shared.PlayerProfileJournalDirectory, "session.json");
+            foreach (var path in new[] { legacyTarget, privateSave, backup }) Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var original = CollectionFixtures.Save([(CollectionFixtures.Slot(1), (byte)2)]);
+            var initial = CollectionSave.CreateUnlocked(original, [CollectionFixtures.Slot(110)]);
+            var earned = CollectionSave.CreateUnlocked(initial, [CollectionFixtures.Slot(200)]);
+            await File.WriteAllBytesAsync(backup, original);
+            await File.WriteAllBytesAsync(privateSave, initial);
+            await File.WriteAllBytesAsync(legacyTarget, earned);
+            await File.WriteAllTextAsync(session, JsonSerializer.Serialize(new
+            {
+                Generation = generation,
+                Phase = "playing",
+                Target = legacyTarget,
+                ProfileSave = privateSave,
+                OriginalHash = Convert.ToHexString(SHA256.HashData(original)),
+                InitialHash = Convert.ToHexString(SHA256.HashData(initial))
+            }));
+            await File.WriteAllTextAsync(Path.Combine(privateDirectory, "playtime.json"), """{"Totals":{"joey":75}}""");
+            await File.WriteAllTextAsync(Path.Combine(data, "playtime.json"), """{"Totals":{"joey":120}}""");
+
+            Check(!reader.IsModdedRecoveryTarget([game], legacyTarget) && reader.IsRecoveryTarget([game], legacyTarget),
+                "The upgrade fixture should require the older recovery rule.");
+            profiles.RecoverIfNeeded([game]);
+            Check(!File.Exists(session) && original.SequenceEqual(await File.ReadAllBytesAsync(legacyTarget))
+                && earned.SequenceEqual(await File.ReadAllBytesAsync(privateSave)),
+                "Upgrade recovery lost Modded Joey progress or left the original save mounted.");
+            await using var sessions = new GameSessionService(data, new FakeRunner(), temporaryCollections: shared, profiles: profiles);
+            Check(await sessions.GetModdedJoeyPlaytimeSecondsAsync() == 75
+                && (await sessions.GetPlaytimeSecondsAsync())["joey"] == 120,
+                "Upgrade recovery changed recorded playtime.");
         });
 
         if (OperatingSystem.IsWindows())
@@ -485,7 +559,7 @@ internal static class SessionChecks
         });
 
         if (OperatingSystem.IsWindows())
-        foreach (var scenario in new[] { "compatible", "unknown-loader", "own-display" })
+        foreach (var scenario in new[] { "compatible", "unknown-loader", "own-display", "selected-save" })
         await run($"Modded Joey uses the edited folder and isolated saves and time ({scenario})", async () =>
         {
             var root = Path.Combine(fixtures, "modded-" + scenario);
@@ -500,6 +574,7 @@ internal static class SessionChecks
             if (scenario == "own-display") await File.WriteAllBytesAsync(Path.Combine(folder, "ddraw.dll"), loaderBytes);
             var loader = new EditedJoeyLoader(loaderBytes, Convert.ToHexString(SHA256.HashData(loaderBytes)));
             var live = Path.Combine(root, "system.dat");
+            var stale = Path.Combine(root, "unrelated-save", "system.dat");
             var data = Path.Combine(root, "profiles-data");
             Directory.CreateDirectory(data);
             var baseSlot = CollectionFixtures.Slot(1);
@@ -507,7 +582,16 @@ internal static class SessionChecks
             var original = CollectionFixtures.Save([(baseSlot, (byte)2)]);
             await File.WriteAllBytesAsync(live, original);
             await File.WriteAllTextAsync(Path.Combine(data, "playtime.json"), """{"Totals":{"joey":120}}""");
-            var reader = new CardCollectionReader(_ => [live]);
+            var explicitSelection = scenario == "selected-save";
+            var staleContents = CollectionFixtures.Save([(baseSlot, (byte)4)]);
+            if (explicitSelection)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
+                await File.WriteAllBytesAsync(stale, staleContents);
+            }
+            var reader = explicitSelection
+                ? new CardCollectionReader(_ => [live, stale], key => key == "CommonDir" ? [root] : [], _ => null)
+                : new CardCollectionReader(_ => [live]);
             var lease = new TemporaryCollectionService(Path.Combine(root, "lease"), reader, () => false);
             var starter = new NativeStarterCards([baseSlot], new Dictionary<int, (byte, byte)> { [baseSlot] = (1, 1) });
             var profiles = new PlayerProfiles(lease, data, reader, (_, _) => starter);
@@ -515,7 +599,7 @@ internal static class SessionChecks
             profiles.Select(PlayerProfiles.BaseId);
             var legacy = scenario == "unknown-loader";
             var moddedFolder = Path.Combine(data, "profiles", PlayerProfiles.ModdedId);
-            var initialSave = CollectionSave.CreateFresh(original, starter);
+            var initialSave = explicitSelection ? original : CollectionSave.CreateFresh(original, starter);
             if (legacy)
             {
                 Directory.CreateDirectory(moddedFolder);
@@ -542,12 +626,24 @@ internal static class SessionChecks
                 var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 sessions.SessionsChanged += (_, _) => { if (!sessions.AnyRunning) finished.TrySetResult(); };
                 Check(!(await sessions.LaunchAsync(edited, settings)).Success, "The normal route accepted the edited folder.");
+                if (explicitSelection)
+                {
+                    settings.ModdedJoeySavePath = stale;
+                    var refused = await sessions.LaunchModdedJoeyAsync(settings);
+                    Check(!refused.Success && refused.Error?.Contains(live) == true && runner.Starts == 0,
+                        "An unrelated save was accepted or the error omitted Joey's active path.");
+                    Check(original.SequenceEqual(await File.ReadAllBytesAsync(live))
+                        && staleContents.SequenceEqual(await File.ReadAllBytesAsync(stale)),
+                        "Rejecting an unrelated save modified either save.");
+                    settings.ModdedJoeySavePath = live;
+                    profiles.CheckModdedSavePath(live, settings.Installations);
+                }
                 var result = await sessions.LaunchModdedJoeyAsync(settings);
                 Check(result.Success, result.Error ?? "Modded Joey did not start.");
                 var plan = runner.Plan ?? throw new InvalidOperationException("No launch plan.");
                 Check(plan.WorkingDirectory == folder && plan.ArgumentList.SequenceEqual(new[] { "-speedy" }),
                     "The edited working directory or Speedy option was lost.");
-                if (scenario == "compatible")
+                if (scenario is "compatible" or "selected-save")
                 {
                     var prepared = Path.GetDirectoryName(plan.FileName)!;
                     Check(prepared != folder && result.Notice is null, "The supported launcher mods were skipped.");
@@ -572,6 +668,8 @@ internal static class SessionChecks
                 runner.Process.Complete();
                 await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Check(original.SequenceEqual(await File.ReadAllBytesAsync(live)), "The regular game save did not restore exactly.");
+                if (explicitSelection)
+                    Check(staleContents.SequenceEqual(await File.ReadAllBytesAsync(stale)), "A stale save was changed.");
                 Check(updated.SequenceEqual(await File.ReadAllBytesAsync(Path.Combine(data, "profiles", PlayerProfiles.ModdedId, "system.dat"))),
                     "The Modded save did not retain the edited session's cards.");
                 Check(await sessions.GetModdedJoeyPlaytimeSecondsAsync() == (legacy ? 270 : 240)
@@ -588,6 +686,7 @@ internal static class SessionChecks
                 "Restarting with Player selected lost Modded playtime or included it in Player's time.");
             Expect<InvalidOperationException>(() => profiles.Select(PlayerProfiles.ModdedId));
             Expect<InvalidOperationException>(() => profiles.CheckModdedFolder(Path.GetDirectoryName(stock.ExecutablePath)!));
+            if (explicitSelection) return;
             Check((await restarted.LaunchAsync(stock, new LauncherSettings { ModdedJoeyMods = settings.ModdedJoeyMods })).Success
                 && stockRunner.Plan?.FileName == stock.ExecutablePath && stockRunner.Plan.ArgumentList.Count == 0
                 && original.SequenceEqual(await File.ReadAllBytesAsync(live)), "Stock Joey needed a profile switch or received Modded settings or cards.");

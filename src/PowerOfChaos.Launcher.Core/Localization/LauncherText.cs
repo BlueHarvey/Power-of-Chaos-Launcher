@@ -28,6 +28,7 @@ public sealed class LauncherText
             "Could not start the game: {0}",
             "The session could not be monitored: {0}",
             CardCollectionReader.ConflictingModdedSaveFolders,
+            "Choose the save that Joey uses. Its active save is {0}",
             "Session tracking stopped: {0}",
             "Search was limited in {0}. Choose a more specific game folder.",
             "Could not completely inspect {0}.",

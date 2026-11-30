@@ -51,6 +51,8 @@ The **Modded Joey** entry shows its playtime and has a **Mods** button for its s
 
 If Modded Joey has no registered save yet, **Play Modded Joey** lets the edited game create one. Reach its main menu and quit normally to finish setup. The launcher keeps the resulting progress and playtime. This works with only Modded Joey configured. If Windows reports conflicting save locations, the launcher leaves those saves alone and asks you to resolve the conflict.
 
+Use **Mods → Choose Modded Joey save** on the Modded Joey game card to confirm the existing `system.dat` you use. The launcher checks the game’s active 32-bit Windows save setting before starting. If you have no Modded Joey save in the launcher yet, it uses your selected save to start tracking your cards separately. Existing Modded Joey progress takes precedence.
+
 This integration is experimental. The launcher’s folder checks and save isolation have automated coverage. Custom card packs and persistence of new card quantities during live play still need testing. If a Modded session produces an unsupported save, the launcher restores the regular save and keeps a recovery copy of the Modded output when available.
 
 After a save warning, open **Mods** from the Modded Joey game card and choose **Retry Modded Joey save** to use the last usable save or start fresh. The launcher preserves recovery copies. To start with a different edited folder, close all games and launcher windows, then rename the entire `%LOCALAPPDATA%/PowerOfChaosLauncher/profiles/modded` directory to keep it as a backup before selecting the new folder. Finish any pending save recovery before moving launcher data.

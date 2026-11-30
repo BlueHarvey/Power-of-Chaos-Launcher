@@ -112,6 +112,7 @@ public sealed class GameSessionService : IAsyncDisposable
         // Capture before the first await, including when another launch owns the gate.
         var modded = installation is null;
         var editedDirectory = settings.ModdedJoeyDirectory;
+        var editedSave = settings.ModdedJoeySavePath;
         var editedMods = settings.GetModdedJoeyMods();
         var configuredGames = settings.Installations.ToArray();
         var options = new GameModOptions(settings.SkipSplashScreens, settings.SkipCharacterInteractions,
@@ -174,7 +175,7 @@ public sealed class GameSessionService : IAsyncDisposable
             if (modded)
             {
                 _profiles!.Recover(installations);
-                moddedSetup = _profiles.PrepareModdedJoey(installation, installations);
+                moddedSetup = _profiles.PrepareModdedJoey(installation, installations, editedSave);
                 var workingDirectory = Path.GetDirectoryName(installation.ExecutablePath)!;
                 var editedOptions = new GameModOptions(editedMods.SkipSplashScreens, editedMods.SkipCharacterInteractions);
                 var executable = installation.ExecutablePath;
@@ -207,7 +208,7 @@ public sealed class GameSessionService : IAsyncDisposable
             await SavePlaytimeAsync(profileId, data);
             mountingStarted = _profiles is not null && moddedSetup is null;
             preparationCancellation.Token.ThrowIfCancellationRequested();
-            if (mountingStarted) _profiles!.Mount(profileId, installation, installations, preparationCancellation.Token);
+            if (mountingStarted) _profiles!.Mount(profileId, installation, installations, preparationCancellation.Token, editedSave);
             if (moddedSetup is not null) _profiles!.ConfirmModdedSetup(installation, moddedSetup);
             var process = _runner.Start(plan);
             if (modded && (LastWarning == PlayerProfiles.ModdedSetupIncomplete

@@ -22,6 +22,7 @@ public partial class MainWindow
         var enabled = CardToolsAvailable;
         var editor = _settings.CardEditorPath;
         var joey = _settings.ModdedJoeyDirectory;
+        var save = _settings.ModdedJoeySavePath;
         ChooseCardEditorButton.IsEnabled = enabled;
         OpenCardEditorButton.IsEnabled = enabled && editor is not null;
         ChooseModdedJoeyButton.IsEnabled = enabled;
@@ -34,6 +35,10 @@ public partial class MainWindow
         ModdedJoeyGame.IsVisible = joey is not null;
         ModdedJoeyOptionsPanel.IsVisible = joey is not null;
         ModdedJoeyOptionsPanel.IsEnabled = enabled;
+        ModdedJoeySavePathButton.FilePath = save;
+        ModdedJoeySavePathButton.Content = save;
+        ModdedJoeySavePathButton.IsVisible = save is not null;
+        ClearModdedJoeySaveButton.IsVisible = save is not null;
         RetryModdedJoeySaveButton.IsVisible = _profiles.ModdedJoeySaveNeedsReview;
         OpenModdedJoeyOptions.IsEnabled = enabled;
         var mods = _settings.GetModdedJoeyMods();
@@ -63,6 +68,50 @@ public partial class MainWindow
             Notice("Ready to retry Modded Joey.");
         }
         catch (Exception error) when (IsProfileError(error)) { if (!_closed) Notice(error.Message); }
+    }
+
+    private async void ChooseModdedJoeySave_Click(object? sender, RoutedEventArgs args)
+    {
+        if (!CardToolsAvailable || _settings.ModdedJoeyDirectory is not { } folder) return;
+        try
+        {
+            if (!StorageProvider.CanOpen) { Notice("The file picker could not open."); return; }
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = Texts.Translate("Choose Modded Joey save"),
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType(Texts.Translate("Power of Chaos save")) { Patterns = ["system.dat"] }]
+            });
+            if (folder == _settings.ModdedJoeyDirectory && files.FirstOrDefault()?.TryGetLocalPath() is { } file)
+                await SaveModdedJoeySavePathAsync(Path.GetFullPath(file));
+        }
+        catch (Exception error) when (IsProfileError(error)) { if (!_closed) Notice(error.Message); }
+    }
+
+    private async void ClearModdedJoeySave_Click(object? sender, RoutedEventArgs args) =>
+        await SaveModdedJoeySavePathAsync(null);
+
+    private async Task SaveModdedJoeySavePathAsync(string? path)
+    {
+        if (!CardToolsAvailable || _settings.ModdedJoeyDirectory is null) return;
+        if (path is not null) _profiles.CheckModdedSavePath(path, _settings.Installations);
+        var previous = _settings.ModdedJoeySavePath;
+        _settings.ModdedJoeySavePath = path;
+        _savingMod = true;
+        RefreshModControls();
+        try
+        {
+            if (!await SaveSettingsAsync()) _settings.ModdedJoeySavePath = previous;
+        }
+        finally
+        {
+            _savingMod = false;
+            if (!_closed)
+            {
+                RefreshModControls();
+                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
+            }
+        }
     }
 
     private async void ModdedJoeyOptions_Click(object? sender, RoutedEventArgs args)
@@ -143,6 +192,7 @@ public partial class MainWindow
         _savingMod = true;
         var previousPath = editor ? _settings.CardEditorPath : _settings.ModdedJoeyDirectory;
         var previousMods = _settings.ModdedJoeyMods;
+        var previousSave = _settings.ModdedJoeySavePath;
         var previousInstallations = _settings.Installations;
         RefreshModControls();
         try
@@ -156,6 +206,7 @@ public partial class MainWindow
                 if (_closed) return false;
                 _profiles.CheckModdedFolder(edited.DiscoveryRoot);
                 _settings.ModdedJoeyDirectory = edited.DiscoveryRoot;
+                if (!string.Equals(previousPath, edited.DiscoveryRoot, PathComparison)) _settings.ModdedJoeySavePath = null;
                 _settings.ModdedJoeyMods ??= _settings.GetModdedJoeyMods();
                 _settings.Installations = regularGames;
             }
@@ -167,6 +218,7 @@ public partial class MainWindow
                 {
                     _settings.ModdedJoeyDirectory = previousPath;
                     _settings.ModdedJoeyMods = previousMods;
+                    _settings.ModdedJoeySavePath = previousSave;
                     _settings.Installations = previousInstallations;
                 }
                 return false;
@@ -231,6 +283,7 @@ public partial class MainWindow
                     HelpText("Keep the unpacked data folder beside joey_pc.exe. You can also choose the game folder in Add Game path and select Add as Modded Joey."),
                     HelpText("Open the edited game’s unpacked data folder in the editor and mark new cards as available in Joey before saving."),
                     HelpText("In Games, use Play Modded Joey. If Joey needs to create its save, reach the main menu and quit normally to finish setup. A stock game is optional."),
+                    HelpText("Use Choose Modded Joey save to confirm the system.dat Joey uses. The launcher checks your choice against Windows and keeps any other save files in place."),
                     HelpText("The Toolset manages custom cards. Saving quantities for newly added cards is experimental."),
                     HelpText("The startup skips require a compatible loader. Use Joey’s in-game options to change its display mode."),
                     HelpText("HD card artwork, New card rewards, Custom opponent decks and Temporary all cards use the original card pool."),

@@ -41,6 +41,7 @@ public sealed class LauncherSettings
     public string? CollectionSavePath { get; set; }
     public string? CardEditorPath { get; set; }
     public string? ModdedJoeyDirectory { get; set; }
+    public string? ModdedJoeySavePath { get; set; }
     public EditedJoeyOptions? ModdedJoeyMods { get; set; }
     public string CardLanguage { get; set; } = "en";
 
