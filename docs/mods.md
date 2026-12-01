@@ -4,7 +4,7 @@ The checkbox at the left of each row controls that mod for all three games. A ti
 
 ## Modded Joey
 
-Use **Mods** on the Modded Joey game card to set **Speedy mode**, **Skip Splash Screens**, and **Skip character interactions** independently of the regular games. The startup skips can be combined when the folder uses a recognized loader, such as Toolset v1.3.0 or the inspected expanded-pool loader. A private launch copy keeps the user's loader and uses the selected folder as its working directory. With an unrecognized loader or additional DLLs beside the executable, the launcher starts Joey directly and can still apply Speedy mode.
+Use **Mods** on the Modded Joey game card to set **Speedy mode**, **Skip Splash Screens**, and **Skip character interactions** independently of the regular games. The startup skips can be combined with the official Toolset v1.3.0 and v1.3.2 loaders and the verified expanded-pool loader. A private launch copy keeps the user's loader and uses the selected folder as its working directory. If Joey needs to create its save, reach the main menu and quit normally once. The startup skips can apply on the next launch. With an unrecognized loader or additional DLLs beside the executable, the launcher starts Joey directly and can still apply Speedy mode.
 
 Change display mode in Joey’s own options. The launcher’s **Play Windowed** and **Original aspect ratio** wrapper loads an AVI library that needs audio exports missing from the edited loader.
 

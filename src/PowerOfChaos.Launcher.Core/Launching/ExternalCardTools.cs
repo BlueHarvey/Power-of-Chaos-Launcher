@@ -84,13 +84,14 @@ public static class ExternalCardTools
     {
         var source = Path.Combine(Path.GetDirectoryName(game.ExecutablePath)!, LoaderFileName);
         using var stream = ReadPe(source, isDll: true, x86: true);
-        if (stream.Length is not (182784 or 297472)) return null;
+        if (stream.Length is not (182784 or 290304 or 297472)) return null;
         var bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
         var sha256 = Convert.ToHexString(SHA256.HashData(bytes));
-        return sha256 is
-            "B61A1AF11F5C30878A84CBCA89495E57BE9F7CB42CFD11D9C2A1ED0895698031" or // Toolset v1.3.0
-            "0E8A81EAD9568407C04465B5EB11561EFBA1C8FB217886FDF59D3486AF628438"    // inspected expanded pool
+        return (bytes.Length, sha256) is
+            (182784, "B61A1AF11F5C30878A84CBCA89495E57BE9F7CB42CFD11D9C2A1ED0895698031") or // Toolset v1.3.0
+            (290304, "85BF3031DE6B7E48B533C0FED67A2814DDA0037F377694098401FB3B3023423A") or // Toolset v1.3.2
+            (297472, "0E8A81EAD9568407C04465B5EB11561EFBA1C8FB217886FDF59D3486AF628438")    // inspected expanded pool
             ? new EditedJoeyLoader(bytes, sha256) : null;
     }
 

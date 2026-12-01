@@ -450,6 +450,7 @@
   "Prepare a separate copy of the supported Joey the Passion game with your Toolset loader and edited data. Keep the original card slots in order and append new cards. Choose that folder in Mods.": "対応するJoey the Passionを別のフォルダーに用意し、ご自身のToolsetローダーと編集したデータを配置します。既存カードの順序を保ち、新しいカードは末尾に追加してください。そのフォルダーをMOD画面で選択します。",
   "In Games, use Play Modded Joey. If Joey needs to create its save, reach the main menu and quit normally to finish setup. A stock game is optional.": "「ゲーム」から Modded Joey を起動してください。セーブの作成が必要な場合は、メインメニューまで進み、通常の手順でゲームを終了してください。オリジナル版は任意です。",
   "Modded Joey is setting up its save. Quit the game normally to finish setup.": "Modded Joey のセーブを設定中です。通常の手順でゲームを終了すると設定が完了します。",
+  "Modded Joey is setting up its save. Quit the game normally to finish setup. The startup skips can apply on the next launch.": "Modded Joey のセーブを設定中です。通常の手順でゲームを終了すると設定が完了します。起動時のスキップは次回の起動から適用できます。",
   "Modded Joey did not create a registered save. Reach the main menu and quit the game normally to finish setup.": "Modded Joey が登録済みのセーブを作成しませんでした。メインメニューまで進み、通常の手順で終了してください。",
   "Modded Joey found an existing save outside its registered save location. First-run setup left it untouched.": "登録済みの場所とは別のところにセーブが見つかりました。そのセーブは変更していません。",
   "Modded Joey's registered save is missing. Its existing launcher save was preserved.": "Modded Joey の登録済みセーブが見つかりません。ランチャーのセーブは保持されています。",

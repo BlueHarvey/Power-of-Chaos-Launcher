@@ -180,7 +180,9 @@ public sealed class GameSessionService : IAsyncDisposable
                 var editedOptions = new GameModOptions(editedMods.SkipSplashScreens, editedMods.SkipCharacterInteractions);
                 var executable = installation.ExecutablePath;
                 if (moddedSetup is not null)
-                    notice = "Modded Joey is setting up its save. Quit the game normally to finish setup.";
+                    notice = editedOptions.BinaryModsEnabled
+                        ? "Modded Joey is setting up its save. Quit the game normally to finish setup. The startup skips can apply on the next launch."
+                        : "Modded Joey is setting up its save. Quit the game normally to finish setup.";
                 else if (editedOptions.BinaryModsEnabled)
                 {
                     if (ExternalCardTools.HasOtherLaunchDlls(workingDirectory))

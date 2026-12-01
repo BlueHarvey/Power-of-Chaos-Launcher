@@ -509,7 +509,8 @@ internal static class SessionChecks
                     return;
                 }
                 var started = await sessions.LaunchModdedJoeyAsync(settings);
-                Check(started.Success && started.Notice?.Contains("setting up its save") == true, started.Error ?? "Setup notice was missing.");
+                Check(started.Success && started.Notice?.Contains("startup skips can apply on the next launch") == true,
+                    started.Error ?? "Setup did not explain when the requested startup skips can apply.");
                 Check(runner.Plan?.FileName == edited.ExecutablePath && runner.Plan.WorkingDirectory == folder
                     && runner.Plan.ArgumentList.SequenceEqual(new[] { "-speedy" }), "Setup did not use native Joey in its edited folder.");
                 Check(!File.Exists(privateSave) && !File.Exists(Path.Combine(lease.VaultDirectory + "-player-profiles", "session.json")),
@@ -570,6 +571,8 @@ internal static class SessionChecks
             var sourceLoader = Path.Combine(folder, ExternalCardTools.LoaderFileName);
             var loaderBytes = SplashChecks.SyntheticImage();
             BinaryPrimitives.WriteUInt16LittleEndian(loaderBytes.AsSpan(0x96, 2), 0x2002);
+            // An unrecognized loader can have the exact same file length as the official Toolset v1.3.2.
+            if (scenario == "unknown-loader") Array.Resize(ref loaderBytes, 290304);
             await File.WriteAllBytesAsync(sourceLoader, loaderBytes);
             if (scenario == "own-display") await File.WriteAllBytesAsync(Path.Combine(folder, "ddraw.dll"), loaderBytes);
             var loader = new EditedJoeyLoader(loaderBytes, Convert.ToHexString(SHA256.HashData(loaderBytes)));
