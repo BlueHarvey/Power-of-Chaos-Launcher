@@ -18,12 +18,14 @@ public sealed class CardCollectionReader
     private readonly Func<string, IReadOnlyList<string>>? _readModdedDirectories;
     private readonly Func<string, string?>? _moddedVirtualPath;
     private readonly Func<bool> _moddedCanVirtualize = () => true;
+    private readonly bool _usesWindowsSaveRegistration;
 
     public CardCollectionReader(Func<IReadOnlyList<GameInstallation>, IEnumerable<string>>? findSaves = null)
     {
         _findSaves = findSaves ?? FindSaves;
         if (findSaves is null && OperatingSystem.IsWindows())
         {
+            _usesWindowsSaveRegistration = true;
             _readModdedDirectories = ReadModdedDirectories;
             _moddedVirtualPath = VirtualizedPath;
             _moddedCanVirtualize = UsesLegacyRegistryVirtualization;
@@ -130,7 +132,7 @@ public sealed class CardCollectionReader
 
     private string? ModdedVirtualPath(string path) => _moddedCanVirtualize() ? _moddedVirtualPath!(path) : null;
 
-    private static bool SaveExists(string path)
+    internal static bool SaveExists(string path)
     {
         try
         {
@@ -167,6 +169,40 @@ public sealed class CardCollectionReader
     private static StringComparer SavePaths => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private IEnumerable<string> SaveCandidates(IReadOnlyList<GameInstallation> games)
         => _findSaves(games).Take(128).Select(Path.GetFullPath).Distinct(SavePaths);
+
+    internal IReadOnlyList<string> ExistingNativeSavePaths(IReadOnlyList<GameInstallation> games)
+    {
+        var candidates = _usesWindowsSaveRegistration && OperatingSystem.IsWindows()
+            ? UnpackedSaveCandidates(games) : SaveCandidates(games);
+        return candidates.Distinct(SavePaths).Where(SaveExists).ToArray();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static IEnumerable<string> UnpackedSaveCandidates(IReadOnlyList<GameInstallation> games)
+    {
+        IReadOnlyList<string> ReadDirectories(string value) => ReadCommonDirectories(
+            (hive, view, key) => ReadRegistryDirectory(hive, view, key, value, allowUnavailable: false),
+            Environment.Is64BitOperatingSystem, includeShadowed: true);
+
+        var common = ReadDirectories("CommonDir");
+        var installs = new[] { "InstallDir", "InstallDirY", "InstallDirK", "InstallDirJ" }.SelectMany(ReadDirectories)
+            .Concat(games.Select(game => Path.GetDirectoryName(game.ExecutablePath)!)).Distinct(SavePaths);
+        var fallbacks = installs.SelectMany(folder =>
+        {
+            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(folder));
+            return parent is null ? [folder] : new[] { folder, parent };
+        }).SelectMany(folder => new[] { Path.Combine(folder, "system.dat"), Path.Combine(folder, CommonFolder, "system.dat") });
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var all = FindSaves(games, [], programFiles, path => path)
+            .Concat(common.Select(folder => Path.Combine(folder, "system.dat"))).Concat(fallbacks);
+        if (programFiles.Length != 0) all = all.Append(Path.Combine(programFiles, CommonFolder, "system.dat"));
+        foreach (var path in all)
+        {
+            var absolute = Path.GetFullPath(path);
+            yield return absolute;
+            if (VirtualizedPath(absolute) is { } virtualPath) yield return virtualPath;
+        }
+    }
 
     private CollectionSnapshot Read(GameInstallation[] games, string? selectedSave, bool empty, CancellationToken token)
     {
@@ -353,7 +389,7 @@ public sealed class CardCollectionReader
 
     [SupportedOSPlatform("windows")]
     internal static IReadOnlyList<string> ReadCommonDirectories(
-        Func<RegistryHive, RegistryView, string, object?> readValue, bool is64BitOperatingSystem)
+        Func<RegistryHive, RegistryView, string, object?> readValue, bool is64BitOperatingSystem, bool includeShadowed = false)
     {
         var result = new List<string>();
         foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
@@ -365,9 +401,9 @@ public sealed class CardCollectionReader
                 + (is64BitOperatingSystem && view == RegistryView.Registry32 ? @"WOW6432Node\" : "") + gameKey + suffix;
             // Legacy 32-bit games see the per-user virtual value before the machine value.
             // Inspect the explicit physical VirtualStore path in the 64-bit view to avoid redirection.
-            var effectiveMachineValue = readValue(RegistryHive.CurrentUser, RegistryView.Registry64, virtualKey)
-                ?? readValue(RegistryHive.LocalMachine, view, key);
-            AddDirectory(effectiveMachineValue);
+            var virtualValue = readValue(RegistryHive.CurrentUser, RegistryView.Registry64, virtualKey);
+            AddDirectory(virtualValue);
+            if (includeShadowed || virtualValue is null) AddDirectory(readValue(RegistryHive.LocalMachine, view, key));
             AddDirectory(readValue(RegistryHive.CurrentUser, view, key));
         }
         return result.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

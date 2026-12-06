@@ -84,6 +84,7 @@ public sealed class GameDiscovery
             cancellationToken.ThrowIfCancellationRequested();
             visited++;
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var resourceDirectories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var children = new List<string>();
             var ambiguous = false;
             var enumerated = 0;
@@ -111,6 +112,9 @@ public sealed class GameDiscovery
                             skipped++;
                             continue;
                         }
+                        if ((entry.Name.Equals("data", StringComparison.OrdinalIgnoreCase)
+                             || entry.Name.Equals("voice", StringComparison.OrdinalIgnoreCase))
+                            && !resourceDirectories.TryAdd(entry.Name, entry.FullName)) ambiguous = true;
                         if (current.Depth < options.MaxDepth) children.Add(entry.FullName);
                     }
                     else if (IsRelevantFilename(entry.Name) && !files.TryAdd(entry.Name, entry.FullName))
@@ -133,19 +137,28 @@ public sealed class GameDiscovery
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!files.TryGetValue(game.ExecutableName, out var executable)) continue;
-                    if (!files.TryGetValue("data.dat", out var data) || !files.TryGetValue("voice.dat", out var voice))
-                    {
-                        Warn($"{game.Title}: installation is incomplete; data.dat and Voice.dat are required beside the executable.");
-                        continue;
-                    }
                     try
                     {
-                        if (!IsGameExecutable(executable) || !IsGameArchive(data) || !IsGameArchive(voice))
+                        if (!IsGameExecutable(executable))
                         {
                             Warn($"{game.Title}: the files in {current.Path} are not a supported Power of Chaos installation.");
                             continue;
                         }
-                        var installation = new GameInstallation(game.Id, executable, data, voice, selectedRoot);
+                        GameInstallation? installation = null;
+                        if (files.TryGetValue("data.dat", out var data) && files.TryGetValue("voice.dat", out var voice)
+                            && IsGameArchive(data) && IsGameArchive(voice))
+                            installation = new GameInstallation(game.Id, executable, data, voice, selectedRoot);
+                        else if (resourceDirectories.TryGetValue("data", out data) && resourceDirectories.TryGetValue("voice", out voice))
+                        {
+                            var unpacked = new GameInstallation(game.Id, executable, data, voice, selectedRoot) { IsUnpacked = true };
+                            if (UnpackedGameFiles.TryRead(unpacked, cancellationToken, out var language))
+                                installation = unpacked with { VoiceLanguage = language };
+                        }
+                        if (installation is null)
+                        {
+                            Warn($"{game.Title}: installation is incomplete; game and voice resources must be beside the executable.");
+                            continue;
+                        }
                         if (ExternalCardTools.HasEditedJoeyLayout(installation))
                         {
                             editedJoeyFolders.Add(current.Path);

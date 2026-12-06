@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using PowerOfChaos.Launcher.Core.Discovery;
 
 namespace PowerOfChaos.Launcher.Core.Launching;
 
@@ -15,7 +16,9 @@ public static class LaunchPlan
         var executable = Path.GetFullPath(installation.ExecutablePath);
         if (!string.Equals(Path.GetFileName(executable), definition.ExecutableName, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The selected executable does not match this game.");
-        if (!File.Exists(executable) || !File.Exists(installation.DataPath) || !File.Exists(installation.VoicePath))
+        if (!File.Exists(executable) || (installation.IsUnpacked
+                ? !UnpackedGameFiles.TryRead(installation, default, out _)
+                : !File.Exists(installation.DataPath) || !File.Exists(installation.VoicePath)))
             throw new FileNotFoundException("Game files are missing. Add or rescan the game path.");
         var preparedExecutable = Path.GetFullPath(preparedExecutablePath);
         var windows = isWindows ?? OperatingSystem.IsWindows();
@@ -24,6 +27,9 @@ public static class LaunchPlan
             || !string.Equals(Path.GetFileName(preparedExecutable), definition.ExecutableName, StringComparison.OrdinalIgnoreCase))
             throw new FileNotFoundException("The prepared game executable is missing or invalid.");
         var displayComponent = settings.RestoreOriginalAspectRatio || settings.HdCardArtwork || settings.PlayWindowed;
+        if (installation.IsUnpacked && (displayComponent || !preparedExecutable.Equals(executable,
+                windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+            throw new InvalidDataException("Unpacked games use their own executable and resources.");
         if (!displayComponent && HasDisplayProxy(Path.GetDirectoryName(preparedExecutable)!))
             throw new InvalidDataException("The selected launch directory contains display proxy DLLs. Choose the original installation, or enable Restore Original Aspect Ratio.");
         // A private launch copy may only have the gameplay component beside it when a mod asks for it.

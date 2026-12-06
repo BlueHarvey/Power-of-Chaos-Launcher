@@ -13,7 +13,12 @@ public static class GameCatalog
     public static GameDefinition Get(string id) => All.First(g => g.Id == id);
 }
 
-public sealed record GameInstallation(string GameId, string ExecutablePath, string DataPath, string VoicePath, string DiscoveryRoot);
+public sealed record GameInstallation(string GameId, string ExecutablePath, string DataPath, string VoicePath, string DiscoveryRoot)
+{
+    public bool IsUnpacked { get; init; }
+    public string? VoiceLanguage { get; init; }
+    public bool VoiceLanguageIsExplicit { get; init; }
+}
 public sealed record DiscoveryOptions(int MaxDepth = 6, int MaxDirectories = 10000);
 public sealed record DiscoveryResult(IReadOnlyList<GameInstallation> Games, int DirectoriesVisited, int SkippedDirectories, bool LimitReached, IReadOnlyList<string> Warnings)
 {

@@ -45,11 +45,13 @@ public sealed class NativeCardNameReader
         token.ThrowIfCancellationRequested();
         var names = new Dictionary<int, string>(slots.Length);
         if (slots.Length == 0) return Batch();
-        RequireOrdinaryFile(installation.DataPath, token);
-        var resources = GameArchive.Read(installation.DataPath, [@"bin#\card_name" + language.ResourceCode + ".bin"], 128 * 1024, token);
+        RequireOrdinaryFile(installation.DataPath, token, directory: installation.IsUnpacked);
+        var resources = GameArchive.Read(installation.DataPath, [@"bin#\card_name" + language.ResourceCode + ".bin"],
+            installation.IsUnpacked ? 4096 * RecordBytes : 128 * 1024, token);
         if (resources is null) return Batch();
         var table = resources[0];
-        if (table.Length != SlotCount * RecordBytes)
+        if (table.Length < SlotCount * RecordBytes || table.Length % RecordBytes != 0
+            || (!installation.IsUnpacked && table.Length != SlotCount * RecordBytes))
             throw new InvalidDataException("Native card-name tables must contain exactly 1115 fixed-size records.");
         var lengths = new int[SlotCount];
         for (var slot = 0; slot < SlotCount; slot++)
@@ -80,12 +82,12 @@ public sealed class NativeCardNameReader
         NativeCardNameBatch Batch() => new(new ReadOnlyDictionary<int, string>(names), slots.Length);
     }
 
-    private static void RequireOrdinaryFile(string path, CancellationToken token)
+    private static void RequireOrdinaryFile(string path, CancellationToken token, bool directory)
     {
         if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("An absolute game archive path is required.");
         var fullPath = Path.GetFullPath(path);
-        if ((File.GetAttributes(fullPath) & FileAttributes.Directory) != 0)
-            throw new InvalidDataException("The game archive must be an ordinary file.");
+        if (File.GetAttributes(fullPath).HasFlag(FileAttributes.Directory) != directory)
+            throw new InvalidDataException("Unexpected game resource layout.");
         for (var current = fullPath; current is not null; current = Path.GetDirectoryName(current))
         {
             token.ThrowIfCancellationRequested();

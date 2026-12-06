@@ -114,10 +114,16 @@ public sealed class SettingsStore
             var expectedName = GameCatalog.Get(installation.GameId).ExecutableName;
             var parent = Path.GetDirectoryName(executable);
             if (!string.Equals(Path.GetFileName(executable), expectedName, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetFileName(data), "data.dat", StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetFileName(voice), "voice.dat", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(data), installation.IsUnpacked ? "data" : "data.dat", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(voice), installation.IsUnpacked ? "voice" : "voice.dat", StringComparison.OrdinalIgnoreCase) ||
                 !PathComparer.Equals(parent, Path.GetDirectoryName(data)) || !PathComparer.Equals(parent, Path.GetDirectoryName(voice))) continue;
-            if (seenInstallations.Add(executable)) installations.Add(new GameInstallation(installation.GameId, executable, data, voice, root));
+            var voiceLanguage = Collections.CardLanguages.Match(installation.VoiceLanguage);
+            if (seenInstallations.Add(executable)) installations.Add(new GameInstallation(installation.GameId, executable, data, voice, root)
+            {
+                IsUnpacked = installation.IsUnpacked,
+                VoiceLanguage = voiceLanguage,
+                VoiceLanguageIsExplicit = voiceLanguage is not null && installation.VoiceLanguageIsExplicit
+            });
         }
         var wine = settings.WineExecutable?.Trim();
         if (string.IsNullOrWhiteSpace(wine) || wine.Length > 4096 || wine.Any(char.IsControl)) wine = "wine";

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PowerOfChaos.Launcher.Core.Discovery;
 
 namespace PowerOfChaos.Launcher.Core.Storage;
 
@@ -13,6 +14,26 @@ internal static class GameArchive
         if (names.Length is < 1 or > 16 || maximumPayloadBytes is < 1 or > 8_000_000)
             throw new ArgumentOutOfRangeException(nameof(maximumPayloadBytes));
         cancellationToken.ThrowIfCancellationRequested();
+        if (Directory.Exists(path))
+        {
+            var contents = new byte[names.Length][];
+            for (var index = 0; index < names.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var segments = names[index].Split('\\', '/');
+                if (segments.Any(segment => segment.Length == 0 || segment is "." or ".."
+                        || segment.Any(character => char.IsControl(character) || character == ':')))
+                    throw new InvalidDataException("Invalid unpacked resource name.");
+                var file = Path.Combine(path, Path.Combine(segments));
+                if (!UnpackedGameFiles.OrdinaryFile(file)) return null;
+                using var input = File.OpenRead(file);
+                if (input.Length is < 1 || input.Length > maximumPayloadBytes)
+                    throw new InvalidDataException("Unpacked resource exceeds the byte limit.");
+                contents[index] = new byte[(int)input.Length];
+                input.ReadExactly(contents[index]);
+            }
+            return contents;
+        }
         using var archive = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.Read, 4096, FileOptions.RandomAccess);
         return ReadResources(archive, names, maximumPayloadBytes, cancellationToken);

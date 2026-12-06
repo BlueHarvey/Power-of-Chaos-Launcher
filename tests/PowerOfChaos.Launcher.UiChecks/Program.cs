@@ -132,6 +132,28 @@ internal static class Program
             Find<Button>(dialog, "CancelButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitUntil(() => !window.OwnedWindows.Contains(dialog), "Invalid path dialog did not close.");
 
+            Check("multiple sources list the actual paths and allow cancellation without changing the library", () =>
+            {
+                var parent = Path.Combine(runRoot, "multiple Joey sources");
+                var first = Path.Combine(parent, "first");
+                var second = Path.Combine(parent, "second");
+                WriteGame(first, "joey_pc.exe");
+                WriteGame(second, "joey_pc.exe");
+                SubmitPath(OpenAddPath(window, flyout), parent);
+                WaitUntil(() => window.OwnedWindows.Any(child => child.Title == "Multiple sources found"),
+                    "The game-source dialog did not open.");
+                var chooser = window.OwnedWindows.Single(child => child.Title == "Multiple sources found");
+                WaitUntil(() => chooser.GetVisualDescendants().OfType<TextBlock>().Any(row => row.Text == first)
+                    && chooser.GetVisualDescendants().OfType<TextBlock>().Any(row => row.Text == second),
+                    "Both candidate paths must be visible.");
+                var use = chooser.GetVisualDescendants().OfType<Button>().Single(button => button.Content as string == "Use this source");
+                Require(!use.IsEnabled, "The dialog silently chose a default.");
+                chooser.GetVisualDescendants().OfType<Button>().Single(button => button.Content as string == "Cancel")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitUntil(() => !window.OwnedWindows.Contains(chooser), "The source dialog did not close.");
+                Require(CardCount(window) == 0, "Cancelling source selection changed the library.");
+            });
+
             if (OperatingSystem.IsWindows()) Check("Add Game path offers Modded Joey and validates the selection with its data folder present", () =>
             {
                 var edited = Path.Combine(runRoot, "synthetic edited Joey");

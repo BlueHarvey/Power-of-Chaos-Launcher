@@ -2,6 +2,7 @@ using System.Text;
 using PowerOfChaos.Launcher.Core;
 using PowerOfChaos.Launcher.Core.Collections;
 using PowerOfChaos.Launcher.Core.Discovery;
+using PowerOfChaos.Launcher.Core.Launching;
 using PowerOfChaos.Launcher.Core.Storage;
 
 namespace PowerOfChaos.Launcher.Tests;
@@ -71,6 +72,114 @@ internal static class Program
                 Equal(false, actual.MinimizeOnLaunch, "minimize preference");
                 Equal(expected.WineExecutable, actual.WineExecutable, "Wine command with spaces");
                 Require(!Directory.EnumerateFiles(directory, "*.tmp*").Any(), "Temporary settings file leaked.");
+            });
+
+            await Run("unpacked trilogy is discovered and uses its original working directory without altering its resources", async () =>
+            {
+                var root = fixtures.Folder("loose-trilogy");
+                foreach (var game in GameCatalog.All)
+                {
+                    var fixture = fixtures.GameAt(root, game.Id);
+                    File.Delete(fixture.DataPath);
+                    File.Delete(fixture.VoicePath);
+                    Directory.CreateDirectory(Path.Combine(root, "Data", game.Id[..1], "duel"));
+                    Directory.CreateDirectory(Path.Combine(root, "Data", game.Id[..1], "title"));
+                    foreach (var directory in new[] { "internal", "stream" })
+                    {
+                        var voice = Directory.CreateDirectory(Path.Combine(root, "Voice", game.Id, "english", directory));
+                        await File.WriteAllBytesAsync(Path.Combine(voice.FullName, "sample.wav"), "RIFF\0\0\0\0WAVE"u8.ToArray());
+                    }
+                }
+                var bin = Directory.CreateDirectory(Path.Combine(root, "Data", "bin#")).FullName;
+                await File.WriteAllBytesAsync(Path.Combine(bin, "card_id.bin"), new byte[2351 * 2]);
+                await File.WriteAllBytesAsync(Path.Combine(bin, "card_pack.bin"), new byte[2351 * 2]);
+                await File.WriteAllBytesAsync(Path.Combine(bin, "card_prop.bin"), new byte[2351 * 4]);
+                var result = await new GameDiscovery().ScanAsync(root, new DiscoveryOptions(MaxDepth: 0));
+                Equal(3, result.Games.Count, "all titles in one folder");
+                var store = new SettingsStore(fixtures.Folder("loose-settings"));
+                await store.SaveAsync(new LauncherSettings { Installations = result.Games.ToList() });
+                foreach (var game in (await store.LoadAsync()).Installations)
+                {
+                    Require(game.IsUnpacked, "unpacked layout was lost on reload");
+                    Equal("en", game.VoiceLanguage, "voice language discovered per title");
+                    var plan = LaunchPlan.Create(game, new LauncherSettings { SpeedyMode = true }, isWindows: true);
+                    Equal(game.ExecutablePath, plan.FileName, "unpacked executable");
+                    Equal(root, plan.WorkingDirectory, "unpacked working directory");
+                    Equal("-speedy", plan.ArgumentList.Single(), "unpacked Speedy argument");
+                }
+                if (OperatingSystem.IsWindows())
+                {
+                    var native = Path.Combine(fixtures.Folder("unpacked-native-save"), "system.dat");
+                    var currentPaths = new[] { native };
+                    var service = new TemporaryCollectionService(fixtures.Folder("unpacked-save-owner"),
+                        new CardCollectionReader(_ => currentPaths), () => false);
+                    var game = result.Games[0];
+                    var guard = service.UnpackedSaves;
+                    await File.WriteAllBytesAsync(native, [1, 2, 3]);
+                    ThrowsInvalidOperation(() => guard.Begin(game, result.Games));
+                    Require((await File.ReadAllBytesAsync(native)).SequenceEqual(new byte[] { 1, 2, 3 }),
+                        "Refusing existing progress changed the save.");
+                    File.Delete(native);
+                    var cancelled = guard.Begin(game, result.Games);
+                    await File.WriteAllBytesAsync(native, [3, 2, 1]);
+                    ThrowsInvalidOperation(() => guard.Recheck(cancelled, game, result.Games));
+                    guard.Cancel(cancelled);
+                    guard.RequirePackedSafe(result.Games);
+                    File.Delete(native);
+                    _ = guard.Begin(game, result.Games);
+                    guard.RequirePackedSafe(result.Games); // An abandoned first attempt left no native save.
+                    var firstSession = guard.Begin(game, result.Games);
+                    await File.WriteAllBytesAsync(native, [4, 5, 6]);
+                    ThrowsInvalidOperation(() => guard.RequirePackedSafe(result.Games));
+                    guard.Complete(firstSession, result.Games);
+                    var nextSession = guard.Begin(result.Games[1], result.Games);
+                    guard.Recheck(nextSession, result.Games[1], result.Games);
+                    await File.WriteAllBytesAsync(native, [7, 8, 9]);
+                    guard.Complete(nextSession, result.Games);
+                    ThrowsInvalidOperation(() => guard.RequirePackedSafe(result.Games));
+                    await File.WriteAllBytesAsync(native, [9, 8, 7]);
+                    ThrowsInvalidOperation(() => guard.Begin(game, result.Games));
+                    Require((await File.ReadAllBytesAsync(native)).SequenceEqual(new byte[] { 9, 8, 7 }),
+                        "Rejecting an external save change changed the save.");
+                    await File.WriteAllBytesAsync(native, [7, 8, 9]);
+                    var remapped = Path.Combine(fixtures.Folder("unpacked-remapped-save"), "system.dat");
+                    File.Move(native, remapped);
+                    currentPaths = [remapped];
+                    ThrowsInvalidOperation(() => guard.RequirePackedSafe(result.Games));
+                    File.Move(remapped, native);
+                    currentPaths = [native];
+                    _ = guard.Begin(game, result.Games);
+                    File.Move(native, native + ".preserved");
+                    currentPaths = [remapped];
+                    await File.WriteAllBytesAsync(remapped, [8, 9, 10]);
+                    ThrowsInvalidOperation(() => guard.RequirePackedSafe(result.Games));
+                    File.Move(remapped, remapped + ".preserved");
+                    guard.RequirePackedSafe(result.Games); // The user has preserved both uncertain files elsewhere.
+                    await File.WriteAllBytesAsync(remapped, [10, 11, 12]);
+                    guard.RequirePackedSafe(result.Games); // A fresh packed save is not blocked by the old marker.
+                }
+                File.Delete(Path.Combine(root, "Voice", "joey", "english", "stream", "sample.wav"));
+                Equal(2, (await new GameDiscovery().ScanAsync(root)).Games.Count, "partial voice layout is not a complete game");
+            });
+
+            await Run("voice selection uses complete matching editions, retains ambiguous choices and falls back to the default", async () =>
+            {
+                var primary = fixtures.Game("voice-en", "joey") with { VoiceLanguage = "en" };
+                var german = fixtures.Game("voice-de", "joey") with { VoiceLanguage = "de", VoiceLanguageIsExplicit = true };
+                var secondGerman = fixtures.Game("voice-de-alt", "joey") with { VoiceLanguage = "de" };
+                var otherTitle = fixtures.Game("voice-yugi-de", "yugi") with { VoiceLanguage = "de" };
+                var store = new SettingsStore(fixtures.Folder("voices-settings"));
+                var saved = new LauncherSettings { Installations = [primary, german, secondGerman, otherTitle] };
+                await store.SaveAsync(saved);
+                var sources = (await store.LoadAsync()).Installations;
+                var matches = GameSources.ForLanguage(primary, sources, "de");
+                Equal(2, matches.Count, "same-language choices stay available");
+                Equal(german.ExecutablePath, matches[0].ExecutablePath, "matching edition path");
+                var plan = LaunchPlan.Create(matches[0], new LauncherSettings(), isWindows: true);
+                Equal(Path.GetDirectoryName(german.VoicePath), plan.WorkingDirectory, "selected edition supplies its own voices");
+                Equal(primary, GameSources.ForLanguage(primary, sources, "ja").Single(), "missing language fallback");
+                var rescanned = GameSources.Merge([], [german with { VoiceLanguage = "en", VoiceLanguageIsExplicit = false }], sources);
+                Equal("de", rescanned.Single().VoiceLanguage, "rescan preserves manually labeled voices");
             });
 
             await Run("corrupt JSON is preserved and recovers to empty settings", async () =>
@@ -362,6 +471,13 @@ internal static class Program
         try { await action(); }
         catch (T) { return; }
         throw new InvalidOperationException("Expected " + typeof(T).Name);
+    }
+
+    private static void ThrowsInvalidOperation(Action action)
+    {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidOperationException("Expected the save guard to refuse this operation.");
     }
 
     private static string Nested(string root, int depth, string prefix)

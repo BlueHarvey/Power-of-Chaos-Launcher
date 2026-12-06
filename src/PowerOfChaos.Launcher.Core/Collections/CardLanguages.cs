@@ -5,6 +5,8 @@ public sealed record CardLanguage(string Id, string DisplayName, string Resource
 /// <summary>The localized name resources supplied by the games.</summary>
 public static class CardLanguages
 {
+    public static string? Match(string? value) => All.FirstOrDefault(language =>
+        string.Equals(language.Id, value, StringComparison.OrdinalIgnoreCase))?.Id;
     public static IReadOnlyList<CardLanguage> All { get; } = Array.AsReadOnly(new[]
     {
         new CardLanguage("en", "English", "eng", 1252),

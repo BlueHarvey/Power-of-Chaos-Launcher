@@ -39,7 +39,8 @@ public sealed class GameSessionService : IAsyncDisposable
     }
 
     private sealed record ActiveSession(string GameId, string ProfileId, IGameProcess Process, long StartedTimestamp, long PreviousSeconds,
-        PlaytimeData Playtime, IReadOnlyList<GameInstallation> Installations, IAsyncDisposable CollectionLease, ModdedSaveSetup? ModdedSetup);
+        PlaytimeData Playtime, IReadOnlyList<GameInstallation> Installations, IAsyncDisposable CollectionLease,
+        ModdedSaveSetup? ModdedSetup, UnpackedSaveOwnership.Session? UnpackedSave);
     private readonly string _file;
     private readonly IGameProcessRunner _runner;
     private readonly IGameLaunchPreparer _preparer;
@@ -114,6 +115,7 @@ public sealed class GameSessionService : IAsyncDisposable
         var editedDirectory = settings.ModdedJoeyDirectory;
         var editedSave = settings.ModdedJoeySavePath;
         var editedMods = settings.GetModdedJoeyMods();
+        var unpacked = installation?.IsUnpacked == true;
         var configuredGames = settings.Installations.ToArray();
         var options = new GameModOptions(settings.SkipSplashScreens, settings.SkipCharacterInteractions,
             settings.RestoreOriginalAspectRatio, settings.HdCardArtwork,
@@ -125,15 +127,15 @@ public sealed class GameSessionService : IAsyncDisposable
         var installations = configuredGames;
         var launchSettings = new LauncherSettings
         {
-            SkipSplashScreens = options.SkipSplashScreens,
-            SkipCharacterInteractions = options.SkipCharacterInteractions,
+            SkipSplashScreens = !unpacked && options.SkipSplashScreens,
+            SkipCharacterInteractions = !unpacked && options.SkipCharacterInteractions,
             SpeedyMode = settings.SpeedyMode,
-            PlayWindowed = options.PlayWindowed,
-            RestoreOriginalAspectRatio = options.RestoreOriginalAspectRatio,
-            HdCardArtwork = options.HdCardArtwork,
+            PlayWindowed = !unpacked && options.PlayWindowed,
+            RestoreOriginalAspectRatio = !unpacked && options.RestoreOriginalAspectRatio,
+            HdCardArtwork = !unpacked && options.HdCardArtwork,
             HdCardImageDirectory = options.HdCardImageDirectory,
-            NewCardRewards = options.NewCardRewards,
-            CustomOpponentDecks = options.CustomOpponentDecks,
+            NewCardRewards = !unpacked && options.NewCardRewards,
+            CustomOpponentDecks = !unpacked && options.CustomOpponentDecks,
             WineExecutable = settings.WineExecutable,
             MinimizeOnLaunch = settings.MinimizeOnLaunch
         };
@@ -146,7 +148,9 @@ public sealed class GameSessionService : IAsyncDisposable
         using var preparationCancellation = pendingCancellation;
         var enteredGate = false;
         var mountingStarted = false;
+        var processStarted = false;
         ModdedSaveSetup? moddedSetup = null;
+        UnpackedSaveOwnership.Session? unpackedSave = null;
         string? notice = null;
         IAsyncDisposable? collectionLease = null;
         try
@@ -169,7 +173,7 @@ public sealed class GameSessionService : IAsyncDisposable
             }
             installations = new[] { installation }.Concat(configuredGames).DistinctBy(game => game.GameId).ToArray();
             collectionLease = await _temporaryCollections.AcquireSessionLeaseAsync(installations,
-                preparationCancellation.Token, requireTemporaryOff: modded);
+                preparationCancellation.Token, requireTemporaryOff: modded || unpacked);
             string profileId;
             ProcessStartInfo plan;
             if (modded)
@@ -202,8 +206,18 @@ public sealed class GameSessionService : IAsyncDisposable
             else
             {
                 profileId = _profiles?.Read().ActiveId ?? PlayerProfiles.BaseId;
-                var executable = await _preparer.PrepareExecutableAsync(installation, options, preparationCancellation.Token);
+                if (unpacked && profileId != PlayerProfiles.BaseId)
+                    return new(false, "Select Player to launch this unpacked game. Separate profiles are unavailable for this layout.");
+                if (unpacked && options.AnyEnabled)
+                    notice = "This unpacked game started with its own files. Launcher patch mods are unavailable for this layout.";
+                var executable = unpacked ? installation.ExecutablePath
+                    : await _preparer.PrepareExecutableAsync(installation, options, preparationCancellation.Token);
                 plan = LaunchPlan.CreatePrepared(installation, launchSettings, executable);
+            }
+            if (unpacked)
+            {
+                _profiles?.Recover(installations);
+                unpackedSave = _temporaryCollections.UnpackedSaves.Begin(installation, installations);
             }
             var data = await LoadPlaytimeAsync(profileId, forLaunch: true);
             // Check that tracking can be persisted before starting an external application.
@@ -212,11 +226,14 @@ public sealed class GameSessionService : IAsyncDisposable
             preparationCancellation.Token.ThrowIfCancellationRequested();
             if (mountingStarted) _profiles!.Mount(profileId, installation, installations, preparationCancellation.Token, editedSave);
             if (moddedSetup is not null) _profiles!.ConfirmModdedSetup(installation, moddedSetup);
+            if (unpackedSave is not null) _temporaryCollections.UnpackedSaves.Recheck(unpackedSave, installation, installations);
+            else _temporaryCollections.UnpackedSaves.RequirePackedSafe(installations);
             var process = _runner.Start(plan);
+            processStarted = true;
             if (modded && (LastWarning == PlayerProfiles.ModdedSetupIncomplete
                 || LastWarning?.StartsWith(ModdedSetupFailure, StringComparison.Ordinal) == true)) LastWarning = null;
             _active = new ActiveSession(installation.GameId, profileId, process, _clock.GetTimestamp(),
-                data.Totals.GetValueOrDefault(installation.GameId), data, installations, collectionLease, moddedSetup);
+                data.Totals.GetValueOrDefault(installation.GameId), data, installations, collectionLease, moddedSetup, unpackedSave);
             collectionLease = null; // The monitor now owns the cross-launcher session lease.
             if (moddedSetup is not null)
             {
@@ -250,7 +267,16 @@ public sealed class GameSessionService : IAsyncDisposable
         {
             if (collectionLease is not null)
             {
-                try { if (mountingStarted) RecoverProfile(installations); }
+                try
+                {
+                    if (mountingStarted) RecoverProfile(installations);
+                    if (unpackedSave is not null && !processStarted)
+                    {
+                        try { _temporaryCollections.UnpackedSaves.Cancel(unpackedSave); }
+                        catch (Exception error) when (IsStorageException(error) || error is InvalidOperationException)
+                            { LastWarning = error.Message; }
+                    }
+                }
                 finally { await collectionLease.DisposeAsync(); }
             }
             if (enteredGate) _gate.Release();
@@ -298,6 +324,12 @@ public sealed class GameSessionService : IAsyncDisposable
                 {
                     if (session.ModdedSetup is { } setup) FinishModdedSaveSetup(setup, session.Installations);
                     else RecoverProfile(session.Installations);
+                    if (session.UnpackedSave is { } ownership)
+                    {
+                        try { _temporaryCollections.UnpackedSaves.Complete(ownership, session.Installations); }
+                        catch (Exception error) when (IsStorageException(error) || error is InvalidOperationException)
+                        { LastWarning = error.Message; }
+                    }
                 }
                 await RecordAsync(session, true);
             }

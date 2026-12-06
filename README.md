@@ -41,6 +41,16 @@ Open **Profile** above About to create, rename, switch, or delete launcher profi
 
 **Reset cards** restores starter quantities for cards introduced by the selected title and replaces the shared active deck with that title’s starter deck. This can change shared card counts in other titles. Launcher playtime is kept. Reset and separate game profiles require a supported game build and the active shared save. Deleting the original Player profile removes its launcher entry and playtime while preserving the games' external shared save. **Temporary all cards** uses the original profile.
 
+## Trilogy folders and voice languages
+
+**Add Game path → Find games** accepts both separate installations with `data.dat` and `Voice.dat` and a shared trilogy folder with the game executables beside unpacked `Data` and `Voice` folders. If a scan finds several copies of a game, **Multiple sources found** lists their folders and lets you pick the default.
+
+To switch voices, add each language edition separately and choose its **Voice language** when adding it. Automatically detected voices come from the unpacked game's voice-folder names. Changing the launcher's language selects the matching registered edition the next time you press **Play**. If several editions match, choose a folder in the list. If there is no matching edition, the launcher uses the default game's installed voices. Each edition supplies its own executable, visuals, and audio.
+
+Unpacked games use the **Player** profile on Windows. An unpacked edition can create its own save in a separate Windows save location. The launcher blocks it if it could reach an existing save whose ownership cannot be verified. Once the unpacked edition creates a save during a tracked session, the launcher recognizes it on subsequent launches and protects it from other editions. Launcher patch mods, Temporary all cards and private profile mounting are unavailable for this layout. Expanded card pools may show no card count.
+
+Keep the launcher open until the unpacked game closes so it can verify the save. If a session was interrupted and the launcher reports an unverified save, close all games and archive that edition's `system.dat` outside the shared save locations before starting with an empty Windows save location. Keep the archived file for recovery.
+
 ## Card editor and Modded Joey (experimental)
 
 In **Mods**, choose your local Windows card editor and select **Open Card Editor**. Open the edited game’s unpacked `data` folder in the editor and mark each new card as available in Joey. The Toolset is a separate download, and its v1.3.2 editor requires 64-bit Windows. [YGO-PoC Toolset v1.3.2](https://github.com/bitemydusto/YGO-PoC-Toolset/releases/tag/v1.3.2)

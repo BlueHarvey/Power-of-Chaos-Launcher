@@ -302,25 +302,37 @@ public partial class MainWindow : Window
             if (await SaveCardToolPathAsync(editedFolder, editor: false) && !_closed) ShowPage("library");
             return;
         }
-        foreach (var group in result.Result.Games.GroupBy(i => i.GameId))
-        {
-            if (_sessions.IsRunning(group.Key)) continue;
-            var installation = group.First();
-            _settings.Installations.RemoveAll(i => i.GameId == group.Key);
-            _settings.Installations.Add(installation);
-        }
+        var previousInstallations = _settings.Installations;
+        var scanned = result.Result.Games.GroupBy(game => game.GameId).SelectMany(group =>
+            group.Count() == 1 && result.VoiceLanguage is { } voice
+                ? new[] { group.Single() with { VoiceLanguage = voice, VoiceLanguageIsExplicit = true } } : group.AsEnumerable()).ToArray();
+        var affectedTitles = scanned.Select(game => game.GameId).ToHashSet();
+        var choices = GameSources.Merge([], scanned.Concat(previousInstallations.Where(game => affectedTitles.Contains(game.GameId))),
+            previousInstallations);
+        var defaults = await GameSourceDialog.ChooseDefaultsAsync(this, choices, []);
+        if (defaults is null || _closed || _savingMod || _pendingLaunch || _busy || _sessions.AnyRunning) return;
+        var preferred = defaults.Select(game => result.VoiceLanguage is { } voice
+            && scanned.Any(candidate => string.Equals(candidate.ExecutablePath, game.ExecutablePath, PathComparison))
+            ? game with { VoiceLanguage = voice, VoiceLanguageIsExplicit = true } : game).ToArray();
+        var previousRoots = _settings.SearchRoots;
+        _settings.Installations = GameSources.Merge(preferred, choices.Concat(previousInstallations), previousInstallations);
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         _settings.SearchRoots = _settings.SearchRoots.Append(result.Root)
             .Select(Path.TrimEndingDirectorySeparator).Distinct(comparer).ToList();
         var saved = await SaveSettingsAsync();
+        if (!saved)
+        {
+            _settings.Installations = previousInstallations;
+            _settings.SearchRoots = previousRoots;
+            return;
+        }
         RenderLibrary(); RenderLocations(); await RefreshSessionsAsync();
         ShowPage("library");
         var count = result.Result.Games.Select(i => i.GameId).Distinct().Count();
         NoticeRendered(() => Texts.Format(count == 1 ? "{0} game found." : "{0} games found.", count)
             + Texts.Translate(ScanFootnote(result.Result))
             + (result.Result.EditedJoeyFolders.Count > 0 && OperatingSystem.IsWindows()
-                ? " " + Texts.Translate("Edited Joey also found. Select its exact folder to add it as Modded Joey.") : "")
-            + (saved ? "" : Texts.Translate(" Settings could not be saved for next time.")));
+                ? " " + Texts.Translate("Edited Joey also found. Select its exact folder to add it as Modded Joey.") : ""));
     }
 
     private async void Rescan_Click(object? sender, RoutedEventArgs e)
@@ -346,8 +358,13 @@ public partial class MainWindow : Window
             }
             await RefreshTemporaryCollectionAsync();
             if (_closed || CollectionProfileBindsLocations()) return;
-            _settings.Installations = found.GroupBy(i => i.GameId).Select(g => g.First()).ToList();
+            var previous = _settings.Installations;
+            var discovered = GameSources.Merge([], found, previous);
+            var defaults = await GameSourceDialog.ChooseDefaultsAsync(this, discovered, previous);
+            if (_closed || defaults is null || _scanCancellation.IsCancellationRequested) return;
+            _settings.Installations = GameSources.Merge(defaults, discovered, previous);
             var saved = await SaveSettingsAsync();
+            if (!saved) _settings.Installations = previous;
             RenderLibrary(); RenderLocations(); await RefreshSessionsAsync();
             var count = _cards.Count;
             NoticeRendered(() => (found.Count == 0 ? Texts.Translate("game not found")
@@ -378,7 +395,10 @@ public partial class MainWindow : Window
     private async void PlayGame_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: GameInstallation installation } || LaunchBlocked) return;
-        await LaunchGameAsync(installation);
+        var sources = GameSources.ForLanguage(installation, _settings.Installations, _settings.CardLanguage);
+        var selected = sources.Count == 1 ? sources[0]
+            : await new GameSourceDialog(sources).ShowDialog<GameInstallation?>(this);
+        if (selected is not null) await LaunchGameAsync(selected);
     }
 
     private async void PlayModdedJoey_Click(object? sender, RoutedEventArgs e)
@@ -404,12 +424,15 @@ public partial class MainWindow : Window
             if (!result.Success) { Notice(result.Error ?? "The game could not be started."); return; }
             await RefreshSessionsAsync();
             var hasWarning = ShowSessionWarning();
+            var voiceFallback = installation?.VoiceLanguage is { } voice && voice != _settings.CardLanguage;
             if (!hasWarning)
             {
                 if (result.Notice is { } notice) Notice(notice);
+                else if (voiceFallback)
+                    Notice("The selected voice language was unavailable. The game is using its installed voices.");
                 else NoticeFormat("{0} is running. Playtime tracking is active.", title);
             }
-            if (_settings.MinimizeOnLaunch && !hasWarning && result.Notice is null) WindowState = WindowState.Minimized;
+            if (_settings.MinimizeOnLaunch && !hasWarning && !voiceFallback && result.Notice is null) WindowState = WindowState.Minimized;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {

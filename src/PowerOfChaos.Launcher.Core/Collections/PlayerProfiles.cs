@@ -141,7 +141,9 @@ public sealed class PlayerProfiles
     {
         using var gate = OpenForChange();
         if (!Read().Profiles.Any(p => p.Id == profileId)) throw new InvalidOperationException("This profile no longer exists.");
+        if (game.IsUnpacked) throw new InvalidOperationException("Card resets are unavailable for unpacked games.");
         RequireTemporaryOff();
+        _shared.UnpackedSaves.RequirePackedSafe(games);
         var target = _collections.ResolveActiveSave(games);
         if (profileId == BaseId && !string.IsNullOrWhiteSpace(manualSave) && !PathsEqual(Path.GetFullPath(manualSave), target))
             throw new InvalidOperationException("Choose the games' active shared save in Collection before resetting cards.");

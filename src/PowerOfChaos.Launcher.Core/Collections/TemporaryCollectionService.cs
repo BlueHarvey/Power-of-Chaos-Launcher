@@ -43,6 +43,7 @@ public sealed class TemporaryCollectionService
     /// <summary>Independent of the optional launcher data-directory override, so all launcher instances share one gate.</summary>
     public string VaultDirectory { get; }
     internal string PlayerProfileJournalDirectory => VaultDirectory + "-player-profiles";
+    internal UnpackedSaveOwnership UnpackedSaves => new(this, _reader);
 
     public Task<TemporaryCollectionState> ReadStateAsync(CancellationToken cancellationToken = default)
     {
@@ -108,6 +109,7 @@ public sealed class TemporaryCollectionService
             return Off();
         }
         if (loaded.RecoveryRequired) throw new InvalidOperationException(RecoveryMessage);
+        UnpackedSaves.RequirePackedSafe(games);
         if (!_allowTemporaryProfile)
             throw new InvalidOperationException("Temporary all-cards profiles are currently supported on Windows only.");
         if (journal is not null && journal.Phase != "inactive")
@@ -157,13 +159,16 @@ public sealed class TemporaryCollectionService
         try
         {
             EnsureNoGame();
+            if (games.FirstOrDefault()?.IsUnpacked != true) UnpackedSaves.RequirePackedSafe(games);
             var loaded = ReadJournal();
             if (loaded.RecoveryRequired) throw new InvalidOperationException(RecoveryMessage);
             var journal = loaded.Journal;
             if (journal is not null && journal.Phase != "inactive")
             {
                 if (requireTemporaryOff)
-                    throw new InvalidOperationException("Turn off Temporary all cards before playing Modded Joey.");
+                    throw new InvalidOperationException(games.FirstOrDefault()?.IsUnpacked == true
+                        ? "Turn off Temporary all cards before starting an unpacked game."
+                        : "Turn off Temporary all cards before playing Modded Joey.");
                 if (!_allowTemporaryProfile)
                     throw new InvalidOperationException("Temporary all-cards profiles are currently supported on Windows only.");
                 var original = ReadOriginal(journal);
@@ -226,6 +231,8 @@ public sealed class TemporaryCollectionService
     private async Task<Pool> ReadPool(IReadOnlyList<GameInstallation> games, CancellationToken token)
     {
         var known = games.Where(g => GameCatalog.All.Any(d => d.Id == g.GameId)).DistinctBy(g => g.GameId).Take(3).ToArray();
+        if (known.Any(game => game.IsUnpacked))
+            throw new InvalidOperationException("Temporary all cards is unavailable for unpacked games.");
         var snapshot = await _reader.ReadAsync(known, selectedSave: null, token).ConfigureAwait(false);
         if (known.Length == 0 || snapshot.SavePath is null || snapshot.UniqueCards is null
             || known.Any(g => snapshot.Games.Single(r => r.GameId == g.GameId) is var row

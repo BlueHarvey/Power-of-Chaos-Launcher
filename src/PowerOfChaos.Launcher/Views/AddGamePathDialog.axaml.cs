@@ -3,12 +3,14 @@ using Avalonia.Data;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using PowerOfChaos.Launcher.Core;
+using PowerOfChaos.Launcher.Core.Collections;
 using PowerOfChaos.Launcher.Core.Discovery;
 using PowerOfChaos.Launcher.Core.Localization;
 
 namespace PowerOfChaos.Launcher.Views;
 
-public sealed record AddPathResult(string Root, DiscoveryResult Result, string? ModdedJoeyFolder = null);
+public sealed record AddPathResult(string Root, DiscoveryResult Result, string? ModdedJoeyFolder = null,
+    string? VoiceLanguage = null);
 
 public partial class AddGamePathDialog : Window
 {
@@ -22,6 +24,9 @@ public partial class AddGamePathDialog : Window
     public AddGamePathDialog()
     {
         InitializeComponent();
+        VoiceSelector.ItemsSource = new[] { LauncherText.Current.Translate("Detect automatically") }
+            .Concat(CardLanguages.All.Select(language => language.DisplayName)).ToArray();
+        VoiceSelector.SelectedIndex = 0;
         PathInput.TextChanged += (_, _) =>
         {
             if (_pendingModdedJoey is not null)
@@ -60,6 +65,7 @@ public partial class AddGamePathDialog : Window
         if (_scanning || string.IsNullOrWhiteSpace(PathInput.Text)) return;
         ClearModdedJoeyChoice();
         var root = PathInput.Text.Trim().Trim('"');
+        var voice = VoiceSelector.SelectedIndex > 0 ? CardLanguages.All[VoiceSelector.SelectedIndex - 1].Id : null;
         _scanning = true; _cancellation = new CancellationTokenSource();
         ScanButton.IsEnabled = false; PathInput.IsEnabled = false; ScanProgress.IsVisible = true;
         SetCancelText("Cancel scan"); ShowResult("Looking for Yugi, Kaiba and Joey…");
@@ -70,7 +76,7 @@ public partial class AddGamePathDialog : Window
             if (result.Games.Count > 0)
             {
                 var normalized = result.Games[0].DiscoveryRoot;
-                Close(new AddPathResult(normalized, result));
+                Close(new AddPathResult(normalized, result, VoiceLanguage: voice));
                 return;
             }
             if (result.EditedJoeyFolders.Count > 0)
