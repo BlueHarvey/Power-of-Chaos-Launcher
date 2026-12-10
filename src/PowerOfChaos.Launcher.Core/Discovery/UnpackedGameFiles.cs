@@ -42,10 +42,13 @@ internal static class UnpackedGameFiles
             if (HasWave(Path.Combine(folder.FullName, "internal"), token)
                 && HasWave(Path.Combine(folder.FullName, "stream"), token)) folders.Add(folder.Name);
         }
-        if (folders.Count == 1)
-            language = VoiceNames.FirstOrDefault(pair => pair.Folder.Equals(folders[0], StringComparison.OrdinalIgnoreCase)).Language;
+        if (folders.Count == 1) language = LanguageForVoiceFolder(folders[0]);
         return folders.Count > 0;
     }
+
+    /// <summary>The launcher language for one of the games' own voice folder names, or null for another name.</summary>
+    internal static string? LanguageForVoiceFolder(string folder) =>
+        VoiceNames.FirstOrDefault(pair => pair.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)).Language;
 
     public static bool OrdinaryFile(string path) => File.Exists(path) && OrdinaryPath(path);
     public static bool OrdinaryDirectory(string path) => Directory.Exists(path) && OrdinaryPath(path);

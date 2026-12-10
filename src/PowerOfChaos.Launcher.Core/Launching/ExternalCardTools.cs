@@ -35,9 +35,10 @@ public static class ExternalCardTools
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (stockGames.Any(game => Overlaps(root, Path.GetDirectoryName(game.ExecutablePath)!)))
             throw new InvalidOperationException("Choose a separate edited Joey folder outside the installed games.");
-        var executable = Path.Combine(root, GameCatalog.Get("joey").ExecutableName);
-        var data = Path.Combine(root, "data.dat");
-        var voice = Path.Combine(root, "voice.dat");
+        // The game ships "Voice.dat" beside "data.dat"; a case-sensitive file system must find either spelling.
+        var executable = ResolveName(root, GameCatalog.Get("joey").ExecutableName);
+        var data = ResolveName(root, "data.dat");
+        var voice = ResolveName(root, "voice.dat");
         using (var file = ReadPe(executable, isDll: false, x86: true))
         {
             var build = supportedBuild ?? GameModProfiles.Profiles.First(profile => profile.GameId == "joey");
@@ -46,7 +47,7 @@ public static class ExternalCardTools
                 throw new InvalidDataException("This Joey executable is unsupported by the Modded Joey integration.");
         }
         // The loader is supplied by the user and loaded by the game from this same folder.
-        using (ReadPe(Path.Combine(root, LoaderFileName), isDll: true, x86: true)) { }
+        using (ReadPe(ResolveName(root, LoaderFileName), isDll: true, x86: true)) { }
         TemporaryCollectionService.RequireOrdinary(data);
         TemporaryCollectionService.RequireOrdinary(voice);
         if (!File.Exists(voice)) throw new InvalidDataException("The edited Joey folder needs its original voice.dat file.");
@@ -118,6 +119,26 @@ public static class ExternalCardTools
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return true;
         }
         return File.Exists(Path.Combine(bin, "card_id.bin"));
+    }
+
+    /// <summary>Windows matches file names without regard to case. Elsewhere one differently spelled entry is accepted.</summary>
+    internal static string ResolveName(string directory, string name)
+    {
+        var exact = Path.Combine(directory, name);
+        if (OperatingSystem.IsWindows() || File.Exists(exact) || Directory.Exists(exact)) return exact;
+        string? match = null;
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory).Take(20000))
+            {
+                if (!Path.GetFileName(entry).Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (match is not null)
+                    throw new InvalidDataException($"Ambiguous game filenames in {directory}; files differ only by letter case.");
+                match = entry;
+            }
+        }
+        catch (DirectoryNotFoundException) { }
+        return match ?? exact;
     }
 
     private static bool Overlaps(string first, string second) =>

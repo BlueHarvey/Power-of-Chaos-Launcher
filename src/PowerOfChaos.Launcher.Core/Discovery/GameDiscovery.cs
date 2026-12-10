@@ -147,7 +147,10 @@ public sealed class GameDiscovery
                         GameInstallation? installation = null;
                         if (files.TryGetValue("data.dat", out var data) && files.TryGetValue("voice.dat", out var voice)
                             && IsGameArchive(data) && IsGameArchive(voice))
-                            installation = new GameInstallation(game.Id, executable, data, voice, selectedRoot);
+                            installation = new GameInstallation(game.Id, executable, data, voice, selectedRoot)
+                            {
+                                VoiceLanguage = VoiceLanguageProbe.ReadPacked(voice, game.Id, cancellationToken)
+                            };
                         else if (resourceDirectories.TryGetValue("data", out data) && resourceDirectories.TryGetValue("voice", out voice))
                         {
                             var unpacked = new GameInstallation(game.Id, executable, data, voice, selectedRoot) { IsUnpacked = true };

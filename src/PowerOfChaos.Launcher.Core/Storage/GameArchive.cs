@@ -46,6 +46,33 @@ internal static class GameArchive
         return entries is null ? null : entries.Select(entry => ReadPayload(archive, entry, cancellationToken)).ToArray();
     }
 
+    /// <summary>Reads only the resource names of a small archive. Returns null for another format or a larger directory.</summary>
+    public static IReadOnlyList<string>? ReadNames(string path, int maximumEntries, CancellationToken cancellationToken)
+    {
+        if (maximumEntries is < 1 or > MaximumEntryCount) throw new ArgumentOutOfRangeException(nameof(maximumEntries));
+        cancellationToken.ThrowIfCancellationRequested();
+        using var archive = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+        Span<byte> header = stackalloc byte[12];
+        if (archive.Length < header.Length) return null;
+        archive.ReadExactly(header);
+        if (!header[..8].SequenceEqual("KCEJYUGI"u8)) return null;
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
+        if (count == 0 || count > maximumEntries || 12L + (long)count * DirectoryEntrySize > archive.Length) return null;
+        var names = new string[count];
+        Span<byte> row = stackalloc byte[DirectoryEntrySize];
+        Span<char> decodedName = stackalloc char[256];
+        for (var index = 0; index < names.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            archive.ReadExactly(row);
+            var length = DecodeName(row[..256], decodedName);
+            if (length < 0) return null;
+            names[index] = new string(decodedName[..length]);
+        }
+        return names;
+    }
+
     /// <summary>Indexes one archive for a bounded list read followed by selected native mini reads.</summary>
     public static BatchReader OpenBatch(string path, CancellationToken cancellationToken)
     {

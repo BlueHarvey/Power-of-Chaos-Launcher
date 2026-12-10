@@ -6,7 +6,7 @@ You need your own installed copies of the games. The launcher does not include t
 
 ## Download and start playing
 
-**[Download the latest Windows launcher](https://github.com/simonMettler2000/Power-of-Chaos-Launcher/releases/latest)**
+**[Download the latest Windows launcher](https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/latest)**
 
 1. Under **Assets**, choose the **win-x64** launcher ZIP for most Windows PCs or the **win-x86** launcher ZIP for 32-bit Windows.
 2. Extract the **entire ZIP** into a new folder. Keep all its files together.
@@ -28,7 +28,7 @@ Windows 10/11 editions supported by .NET 10 are the target. Windows 7/8.1 and na
 - Select a game to see its larger portrait, card count and playtime beside **Play**.
 - Click a displayed path to copy it, or right-click it and choose **Copy path**.
 - Browse owned and missing cards in **Collection**.
-- Choose English, German, French, Italian, Spanish or Japanese under **Language**, beneath Settings. This changes the launcher interface and available card names, without changing your game files or the game's own language.
+- Choose English, German, French, Italian, Spanish or Japanese under **Language**, beneath Settings. This changes the launcher interface and available card names, without changing your game files. The games start in this language too, unless you set another **Game language** under **Game locations**; see [Trilogy folders and voice languages](#trilogy-folders-and-voice-languages).
 - Enable the available mods in **Mods**.
 
 Settings and playtime are saved locally. No account is required. Playtime counts sessions started through this launcher, including time in menus; it does not recover hours played before you used the launcher.
@@ -39,13 +39,17 @@ When updating, close the old launcher and any running games, then extract the ne
 
 Open **Profile** above About to create, rename, switch, or delete launcher profiles. You can keep up to five. **Player** starts with your existing save and launcher playtime. On Windows, play once on Player to create a shared save if you don’t already have one. Each additional profile starts with the starter deck of the title you first launch with it and keeps its own shared collection across the trilogy. The Profile page shows time for the active profile and across all your current profiles. The regular game cards show the active profile’s time.
 
-**Reset cards** restores starter quantities for cards introduced by the selected title and replaces the shared active deck with that title’s starter deck. This can change shared card counts in other titles. Launcher playtime is kept. Reset and separate game profiles require a supported game build and the active shared save. Deleting the original Player profile removes its launcher entry and playtime while preserving the games' external shared save. **Temporary all cards** uses the original profile.
+**Reset cards** restores starter quantities for cards introduced by the selected title and replaces the shared active deck with that title’s starter deck. This can change shared card counts in other titles. Launcher playtime is kept. Reset and separate game profiles require a supported game build and the active shared save. Deleting the original Player profile removes its launcher entry and playtime while preserving the games' external shared save. **Restore original profile** on the Profile page brings it back with that save; unpacked games and **Temporary all cards** need the original profile. If a game closes without leaving a readable save for a separate profile, the launcher says so and keeps that profile's earlier progress.
 
 ## Trilogy folders and voice languages
 
 **Add Game path → Find games** accepts both separate installations with `data.dat` and `Voice.dat` and a shared trilogy folder with the game executables beside unpacked `Data` and `Voice` folders. If a scan finds several copies of a game, **Multiple sources found** lists their folders and lets you pick the default.
 
-To switch voices, add each language edition separately and choose its **Voice language** when adding it. Automatically detected voices come from the unpacked game's voice-folder names. Changing the launcher's language selects the matching registered edition the next time you press **Play**. If several editions match, choose a folder in the list. If there is no matching edition, the launcher uses the default game's installed voices. Each edition supplies its own executable, visuals, and audio.
+To switch voices, add each language edition separately. The launcher reads an edition's voice language from the names in its `Voice.dat` or from its unpacked voice folders. **Game locations** lists every edition with its voice language; choose another one there if the detection is wrong.
+
+**Game language** on the same page sets the language of the games. It follows the launcher's language unless you pick a fixed one, so the launcher can be in one language and the games in another. The launcher starts a game with the game's own language option, for example `-Leng`, the same way Speedy mode uses `-speedy`. It does so when that game's data contains the texts of that language; the inspected installations contain all six. No game file is changed.
+
+Voices are separate. They change only if you have added an edition whose voices are in that language, which **Play** then starts; if several editions match, choose a folder in the list. Without a matching edition the default edition starts and its installed voices play. How a game behaves with texts in one language and voices in another has not been verified for every title.
 
 Unpacked games use the **Player** profile on Windows. An unpacked edition can create its own save in a separate Windows save location. The launcher blocks it if it could reach an existing save whose ownership cannot be verified. Once the unpacked edition creates a save during a tracked session, the launcher recognizes it on subsequent launches and protects it from other editions. Launcher patch mods, Temporary all cards and private profile mounting are unavailable for this layout. Expanded card pools may show no card count.
 
@@ -100,7 +104,9 @@ The Windows launcher includes these mods. Speedy mode requires version 0.3.4 or 
 | **New card rewards** | Every card you win is one you do not own yet, and you get three copies of it at once. |
 | **Custom opponent decks** | Look at the decks your opponent plays, build your own and choose which ones the opponent uses. |
 
-Executable mods require a supported game revision. The launcher checks compatibility before preparing a private launch copy and leaves installed executables and archives unchanged. If a revision is unsupported, untick those mods to launch normally. Changes to launch mods take effect on the next launch. Skipping character interactions can change the sequence of random choices compared with an unmodified run.
+Executable mods require a supported game revision. The selected game's panel under **Games** says before you press **Play** when its version is not one the mods support. The launcher checks compatibility again before preparing a private launch copy and leaves installed executables and archives unchanged. If a revision is unsupported, untick those mods to launch normally. Another language edition can be such a revision.
+
+A private launch copy for the startup and gameplay mods keeps the Windows compatibility settings of the installed game, such as a compatibility mode or a reduced colour mode. **Run as administrator** is not carried over. Copies for **Play Windowed**, **Original aspect ratio** and **HD card artwork** start without those settings, because their display component replaces the game's own display code. Launch copies for the startup and gameplay mods that have not been started for a month are removed from the launcher's data folder; copies for the display mods stay, because they can hold your screenshots. Changes to launch mods take effect on the next launch. Skipping character interactions can change the sequence of random choices compared with an unmodified run.
 
 [Supported versions and mod details](docs/mods.md) · [Display options](docs/display.md)
 
@@ -122,7 +128,7 @@ This feature requires Windows, a supported card table and an existing shared sav
 
 **Draws cards from high-resolution pictures in the card list, deck construction and duels.**
 
-1. Download the [HD card artwork pack v3](https://github.com/simonMettler2000/Power-of-Chaos-Launcher/releases/tag/hd-card-artwork-v3) and extract it completely.
+1. Download the [HD card artwork pack v3](https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/tag/hd-card-artwork-v3) and extract it completely.
 2. In Mods, select **Choose HD image folder** and pick the extracted folder.
 3. Tick **HD card artwork** and press Play.
 
@@ -150,8 +156,10 @@ Future built-in mods will arrive through launcher updates. [Release and extensio
 - **Collection count is a dash:** Choose your shared system.dat in Collection and refresh. Missing, busy or unsupported saves cannot produce a reliable count.
 - **A mod refuses to launch:** Check the supported versions above. Finding a game folder does not guarantee mod compatibility. Try with the executable/display mods unticked.
 - **Files missing after extracting:** Extract the whole launcher ZIP again into a new folder. Do not move only the EXE out of the package.
+- **The launcher is started as administrator:** The games then use the machine-wide save location rather than your per-user one, and so does the launcher. Start the launcher the same way each time, or your profiles will look at a different save.
+- **Something else went wrong:** The launcher keeps a small diagnostic log, `launcher.log`, in `%LOCALAPPDATA%/PowerOfChaosLauncher`. It holds launcher messages, unexpected errors and local folder paths, and no game data.
 
-For a reproducible bug, [open an issue](https://github.com/simonMettler2000/Power-of-Chaos-Launcher/issues) with the launcher version, Windows version, affected game, enabled mods and full error text. Please do not attach game executables, archives or personal saves.
+For a reproducible bug, [open an issue](https://github.com/BlueHarvey/Power-of-Chaos-Launcher/issues) with the launcher version, Windows version, affected game, enabled mods, full error text and, if you can, `launcher.log`. Please do not attach game executables, archives or personal saves.
 
 ## For developers
 

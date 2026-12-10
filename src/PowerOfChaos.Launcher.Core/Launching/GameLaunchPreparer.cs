@@ -113,6 +113,9 @@ public sealed class GameLaunchPreparer : IGameLaunchPreparer
             RefuseLinks(lockPath);
             // Cross-process ownership prevents concurrent launchers replacing a cache under preparation.
             await using var ownership = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            // The lock file's time records the last use, so that copies nobody starts any more can be removed.
+            File.SetLastWriteTimeUtc(ownership.SafeFileHandle, DateTime.UtcNow);
+            PruneUnusedCopies(Path.GetDirectoryName(directory)!, directory);
             // The gameplay files go in first: an executable is only ever published beside a complete, checked set.
             if (gameplay is not null)
                 foreach (var file in gameplay.Files)
@@ -132,6 +135,41 @@ public sealed class GameLaunchPreparer : IGameLaunchPreparer
             return outputPath;
         }
         finally { CacheGate.Release(); }
+    }
+
+    /// <summary>
+    /// Removes this game's private launch copies that were last used more than a month ago. Each mod selection
+    /// and each set of opponent decks has its own copy, so without this the cache only ever grows.
+    /// Only folders this preparer made are touched, and one that is in use or holds anything unexpected is left alone.
+    /// </summary>
+    internal static void PruneUnusedCopies(string gameCache, string current, TimeSpan? unusedFor = null)
+    {
+        try
+        {
+            var threshold = DateTime.UtcNow - (unusedFor ?? TimeSpan.FromDays(30));
+            foreach (var bucket in new DirectoryInfo(gameCache).EnumerateDirectories().Take(1024))
+            {
+                if (bucket.FullName.Equals(current, PathComparison) || bucket.Name.Length != 64
+                    || !bucket.Name.All(character => char.IsAsciiHexDigitLower(character))
+                    || (bucket.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                var marker = new FileInfo(Path.Combine(bucket.FullName, ".prepare.lock"));
+                if (!marker.Exists || marker.LastWriteTimeUtc > threshold) continue;
+                try
+                {
+                    if (bucket.EnumerateDirectories().Any()) continue;
+                    var files = bucket.GetFiles();
+                    if (files.Length > 256 || files.Any(file => (file.Attributes & FileAttributes.ReparsePoint) != 0)) continue;
+                    // Another launcher preparing or using this copy holds its lock; then it stays.
+                    using (new FileStream(marker.FullName, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                        foreach (var file in files.Where(file => !file.Name.Equals(marker.Name, StringComparison.OrdinalIgnoreCase)))
+                            file.Delete();
+                    marker.Delete();
+                    bucket.Delete();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Puts one file with exactly these bytes into a private cache directory, keeping an identical file as it is.</summary>

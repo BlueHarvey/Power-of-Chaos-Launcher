@@ -33,7 +33,9 @@ public sealed class LauncherText
             "Search was limited in {0}. Choose a more specific game folder.",
             "Could not completely inspect {0}.",
             "Ambiguous game filenames in {0}; files differ only by letter case.",
-            "{0}: installation is incomplete; data.dat and Voice.dat are required beside the executable.",
+            "{0}: installation is incomplete; game and voice resources must be beside the executable.",
+            "Profile recovery is pending. Close all games and reopen the launcher. {0}",
+            "Modded Joey’s new save could not be adopted. The game’s save was left in place. {0}",
             "{0}: the files in {1} are not a supported Power of Chaos installation.",
             "{0}: some installation files could not be read.",
             "Restore Original Aspect Ratio needs the verified local component bundle. Run the documented component setup, or untick this mod. Missing: {0}",
@@ -43,7 +45,9 @@ public sealed class LauncherText
             "The gameplay component is missing beside the launcher. Untick New card rewards and Custom opponent decks to play without it. Missing: {0}",
             "The opponent deck \"{0}\" cannot be used in this game. Open Opponent decks in Mods to correct it, or untick Custom opponent decks.",
             "The gameplay component is damaged or the wrong version: {0}. Restore the launcher's Components folder, or untick this mod."
-        }.Select(key => new Template(key, key is "Could not start the game: {0}" or "The session could not be monitored: {0}" or "Session tracking stopped: {0}")).ToArray();
+        }.Select(key => new Template(key, key is "Could not start the game: {0}" or "The session could not be monitored: {0}"
+            or "Session tracking stopped: {0}" or "Profile recovery is pending. Close all games and reopen the launcher. {0}"
+            or "Modded Joey’s new save could not be adopted. The game’s save was left in place. {0}")).ToArray();
     }
 
     public string Language => _language;

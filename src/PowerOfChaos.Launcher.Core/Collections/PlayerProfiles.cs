@@ -27,6 +27,8 @@ public sealed class PlayerProfiles
     // Eight registry candidates plus the working directory, with an inside/parent path and virtual copy each,
     // plus the registered common directory and its virtual copy.
     private const int MaximumModdedSetupTargets = 38;
+    internal const string SessionNotKeptMessage =
+        "The last session of this profile left no readable save. The profile keeps its earlier progress and the regular collection was restored. An unreadable save, if there was one, was kept in the profile’s folder.";
     private const string ModdedSaveReviewMessage =
         "The regular collection was restored. The last Modded Joey save needs review before it can be used again.";
     internal const string ModdedSetupIncomplete =
@@ -78,6 +80,23 @@ public sealed class PlayerProfiles
         RequireTemporaryOff();
         var profile = new PlayerProfile(Guid.NewGuid().ToString("N"), ValidateName(name, state));
         WriteMetadata(CatalogPath, new PlayerProfileSelection(profile.Id, [.. state.Profiles, profile]));
+    }
+
+    /// <summary>
+    /// Brings back the original profile after it was deleted. The games' shared save was never removed,
+    /// so it shows the progress of that save again; its launcher playtime starts at zero.
+    /// </summary>
+    public void RestoreBase()
+    {
+        using var gate = OpenForChange();
+        var state = Read();
+        if (state.Profiles.Any(profile => profile.IsBase)) return;
+        if (state.Profiles.Count >= MaximumProfiles) throw new InvalidOperationException("You can have up to five profiles.");
+        RequireTemporaryOff();
+        var name = "Player";
+        for (var number = 2; state.Profiles.Any(profile => profile.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); number++)
+            name = "Player " + number;
+        WriteMetadata(CatalogPath, state with { Profiles = [new(BaseId, name), .. state.Profiles] });
     }
 
     public void Select(string id)
@@ -393,16 +412,20 @@ public sealed class PlayerProfiles
         }
         if (journal.Phase == "mounting" && current is not null && Hash(current) != journal.InitialHash && Hash(current) != journal.OriginalHash)
             throw new InvalidDataException("The active profile save changed during recovery.");
+        var sessionNotKept = false;
         if (journal.Phase == "playing")
         {
             var preserved = current is not null && PreserveProfile(journal, original, current);
             if (modded && !preserved) WriteMetadata(ModdedReviewPath, new ModdedSaveIssue(journal.Generation));
+            // A regular profile falls back to its previous save; say so rather than lose the session without a word.
+            sessionNotKept = !modded && !preserved;
             WriteMetadata(JournalPath, journal with { Phase = "restoring" });
         }
         _shared.EnsureNoGame();
         if (current is null || !current.AsSpan().SequenceEqual(original)) _shared.AtomicWrite(journal.Target, original);
         File.Delete(JournalPath);
-        return modded && ReadMetadataIfPresent<ModdedSaveIssue>(ModdedReviewPath) is not null ? ModdedSaveReviewMessage : null;
+        if (modded && ReadMetadataIfPresent<ModdedSaveIssue>(ModdedReviewPath) is not null) return ModdedSaveReviewMessage;
+        return sessionNotKept ? SessionNotKeptMessage : null;
     }
 
     private static FileStream? OpenRecoveryTarget(string path)

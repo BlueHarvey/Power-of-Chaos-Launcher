@@ -20,6 +20,9 @@ jobs:
   package:
     if: github.ref == 'refs/heads/main' && inputs.independent_audit_confirmed
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +54,20 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'Release tag already exists' }
           python -B tools/publication_guard.py --commit $env:SOURCE_COMMIT
           if ($LASTEXITCODE -ne 0) { throw 'Source publication guard failed' }
+      - name: Require passing launcher checks on every platform for this commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # This job runs the checks on Windows only. The "Launcher checks" workflow also covers Linux and macOS,
+          # and a download must not go out while that workflow is failing for the same commit.
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$env:SOURCE_COMMIT&per_page=30"
+          if ($LASTEXITCODE -ne 0) { throw 'The launcher check status could not be read' }
+          $runs = @((($response -join "`n") | ConvertFrom-Json).workflow_runs | Where-Object { $_.head_branch -ceq 'main' })
+          if ($runs.Count -eq 0) { throw 'No launcher check run was found for this commit on main' }
+          if ($runs[0].status -cne 'completed' -or $runs[0].conclusion -cne 'success') {
+            throw "The launcher checks have not passed for this commit (status $($runs[0].status), conclusion $($runs[0].conclusion))"
+          }
       - name: Restore and verify authored launcher
         shell: pwsh
         run: |

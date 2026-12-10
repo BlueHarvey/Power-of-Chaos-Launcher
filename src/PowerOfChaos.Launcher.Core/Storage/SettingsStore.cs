@@ -150,7 +150,8 @@ public sealed class SettingsStore
             ModdedJoeyDirectory = moddedJoey,
             ModdedJoeySavePath = string.Equals(Path.GetFileName(moddedSave), "system.dat", StringComparison.OrdinalIgnoreCase) ? moddedSave : null,
             ModdedJoeyMods = moddedJoey is null ? settings.ModdedJoeyMods : settings.GetModdedJoeyMods(),
-            CardLanguage = Collections.CardLanguages.Normalize(settings.CardLanguage)
+            CardLanguage = Collections.CardLanguages.Normalize(settings.CardLanguage),
+            GameLanguage = Collections.CardLanguages.Match(settings.GameLanguage?.Trim())
         };
     }
 

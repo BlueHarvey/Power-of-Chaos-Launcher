@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using PowerOfChaos.Launcher.Core.Launching;
+using PowerOfChaos.Launcher.Core.Localization;
 
 namespace PowerOfChaos.Launcher.Views;
 
@@ -103,15 +104,7 @@ public partial class MainWindow
         {
             if (!await SaveSettingsAsync()) _settings.ModdedJoeySavePath = previous;
         }
-        finally
-        {
-            _savingMod = false;
-            if (!_closed)
-            {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-            }
-        }
+        finally { EndSaving(); }
     }
 
     private async void ModdedJoeyOptions_Click(object? sender, RoutedEventArgs args)
@@ -126,15 +119,7 @@ public partial class MainWindow
         {
             if (!await SaveSettingsAsync()) _settings.ModdedJoeyMods = oldOptions;
         }
-        finally
-        {
-            _savingMod = false;
-            if (!_closed)
-            {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-            }
-        }
+        finally { EndSaving(); }
     }
 
     private async void ChooseCardEditor_Click(object? sender, RoutedEventArgs args)
@@ -166,7 +151,7 @@ public partial class MainWindow
         }
         catch (Exception error) when (IsProfileError(error) || error is System.ComponentModel.Win32Exception)
         {
-            NoticeFormat("The card editor could not be opened. {0}", error.Message);
+            NoticeFormat("The card editor could not be opened. {0}", new LocalizedTextArgument(error.Message));
         }
     }
 
@@ -241,15 +226,7 @@ public partial class MainWindow
             if (!_closed) Notice(error.Message);
             return false;
         }
-        finally
-        {
-            _savingMod = false;
-            if (!_closed)
-            {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-            }
-        }
+        finally { EndSaving(); }
     }
 
     private async void CardToolsHelp_Click(object? sender, RoutedEventArgs args)

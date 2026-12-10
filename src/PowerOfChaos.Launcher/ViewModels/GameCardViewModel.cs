@@ -8,6 +8,7 @@ using Avalonia.Platform;
 using PowerOfChaos.Launcher.Core;
 using PowerOfChaos.Launcher.Core.Artwork;
 using PowerOfChaos.Launcher.Core.Collections;
+using PowerOfChaos.Launcher.Core.Launching;
 using PowerOfChaos.Launcher.Core.Localization;
 
 namespace PowerOfChaos.Launcher.ViewModels;
@@ -22,6 +23,7 @@ public sealed class GameCardViewModel : INotifyPropertyChanged, IDisposable
     private bool _disposed;
     private string _collectionCount;
     private string _collectionMessage = "Collection unavailable";
+    private string? _buildNote;
 
     public GameCardViewModel(GameInstallation installation)
     {
@@ -50,6 +52,25 @@ public sealed class GameCardViewModel : INotifyPropertyChanged, IDisposable
             _collectionMessage = progress.Message;
             Changed(nameof(CollectionMessage));
         }
+    }
+    /// <summary>Says before Play when the launcher's mods do not apply to this installation. Empty when they do.</summary>
+    public string BuildNote => _buildNote is null ? "" : LauncherText.Current.Translate(_buildNote);
+    public bool HasBuildNote => _buildNote is not null;
+    /// <summary>The English catalog key of the note for a build status, or null when the mods apply or nothing is known.</summary>
+    public static string? BuildNoteFor(GameBuildStatus status) => status switch
+    {
+        GameBuildStatus.Unsupported => "The launcher’s mods do not support this game version. To play it, untick every mod except Speedy mode. Playtime is still tracked.",
+        GameBuildStatus.Unpacked => "The launcher’s mods are not available for unpacked games. Speedy mode works and playtime is tracked.",
+        _ => null
+    };
+    public void SetBuildStatus(GameBuildStatus status)
+    {
+        if (_disposed) return;
+        var note = BuildNoteFor(status);
+        if (_buildNote == note) return;
+        _buildNote = note;
+        Changed(nameof(BuildNote));
+        Changed(nameof(HasBuildNote));
     }
     public bool IsRunning { get => _isRunning; private set { if (Set(ref _isRunning, value)) { Changed(nameof(PlayLabel)); Changed(nameof(CanPlay)); } } }
     public string PlayLabel => LauncherText.Current.Translate(IsRunning ? "Running" : _launchPending ? "Starting…" : "Play");
@@ -124,6 +145,7 @@ public sealed class GameCardViewModel : INotifyPropertyChanged, IDisposable
         if (_disposed) return;
         Changed(nameof(Playtime));
         Changed(nameof(CollectionMessage));
+        Changed(nameof(BuildNote));
         Changed(nameof(PlayLabel));
         Changed(nameof(PlayAutomationName));
         Changed(nameof(PortraitAutomationName));

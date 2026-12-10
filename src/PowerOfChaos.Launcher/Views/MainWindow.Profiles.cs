@@ -65,6 +65,9 @@ public partial class MainWindow
         ToolTip.SetTip(CreateProfileButton, _profileSelection.Profiles.Count >= PlayerProfiles.MaximumProfiles
             ? Texts.Translate("You can have up to five profiles.") : null);
         DeleteProfileButton.IsEnabled = canSwitch && _profileSelection.Profiles.Count > 1;
+        // The original profile can be deleted; unpacked games and Temporary all cards need it, so it can come back.
+        RestoreProfileButton.IsVisible = _profilesReadable && !_profileSelection.Profiles.Any(profile => profile.IsBase);
+        RestoreProfileButton.IsEnabled = canSwitch && _profileSelection.Profiles.Count < PlayerProfiles.MaximumProfiles;
         foreach (var reset in _profileResetButtons) reset.IsEnabled = canSwitch;
     }
 
@@ -91,6 +94,9 @@ public partial class MainWindow
             _profiles.Rename(_profileSelection.ActiveId, ProfileNameInput.Text ?? "");
             return Task.CompletedTask;
         });
+
+    private async void RestoreProfile_Click(object? sender, RoutedEventArgs args)
+        => await ChangeProfileAsync(() => { _profiles.RestoreBase(); return Task.CompletedTask; });
 
     private async void DeleteProfile_Click(object? sender, RoutedEventArgs args)
     {
@@ -139,15 +145,7 @@ public partial class MainWindow
             try { ProfileSelector.SelectedItem = _profileSelection.Active; }
             finally { _renderingProfiles = false; }
         }
-        finally
-        {
-            _savingMod = false;
-            if (!_closed)
-            {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-            }
-        }
+        finally { EndSaving(); }
     }
 
     private async Task RefreshProfileStatsAsync()

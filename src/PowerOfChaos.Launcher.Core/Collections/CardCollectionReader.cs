@@ -304,8 +304,15 @@ public sealed class CardCollectionReader
     private static IEnumerable<string> FindSaves(IReadOnlyList<GameInstallation> installations)
     {
         if (OperatingSystem.IsWindows())
-            return FindSaves(installations, ReadCommonDirectories(),
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), VirtualizedOrOriginal);
+        {
+            // Windows redirects a legacy game's registry and Program Files writes only while it runs without
+            // administrator rights. A launcher started as administrator starts the game the same way, and that
+            // game reads the machine-wide values and the real files instead.
+            var virtualized = UsesLegacyVirtualizationOrDefault();
+            return FindSaves(installations, ReadCommonDirectories(virtualized),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                virtualized ? VirtualizedOrOriginal : path => path);
+        }
         return FindSaves(installations, [], null, path => path);
     }
 
@@ -350,9 +357,16 @@ public sealed class CardCollectionReader
         : null;
 
     [SupportedOSPlatform("windows")]
-    private static IReadOnlyList<string> ReadCommonDirectories() =>
+    private static IReadOnlyList<string> ReadCommonDirectories(bool virtualized) =>
         ReadCommonDirectories((hive, view, path) => ReadRegistryDirectory(hive, view, path, "CommonDir", allowUnavailable: true),
-            Environment.Is64BitOperatingSystem);
+            Environment.Is64BitOperatingSystem, virtualized: virtualized);
+
+    [SupportedOSPlatform("windows")]
+    private static bool UsesLegacyVirtualizationOrDefault()
+    {
+        try { return UsesLegacyRegistryVirtualization(); }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException) { return true; }
+    }
 
     [SupportedOSPlatform("windows")]
     private static IReadOnlyList<string> ReadModdedDirectories(string valueName)
@@ -389,7 +403,8 @@ public sealed class CardCollectionReader
 
     [SupportedOSPlatform("windows")]
     internal static IReadOnlyList<string> ReadCommonDirectories(
-        Func<RegistryHive, RegistryView, string, object?> readValue, bool is64BitOperatingSystem, bool includeShadowed = false)
+        Func<RegistryHive, RegistryView, string, object?> readValue, bool is64BitOperatingSystem, bool includeShadowed = false,
+        bool virtualized = true)
     {
         var result = new List<string>();
         foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
@@ -401,7 +416,8 @@ public sealed class CardCollectionReader
                 + (is64BitOperatingSystem && view == RegistryView.Registry32 ? @"WOW6432Node\" : "") + gameKey + suffix;
             // Legacy 32-bit games see the per-user virtual value before the machine value.
             // Inspect the explicit physical VirtualStore path in the 64-bit view to avoid redirection.
-            var virtualValue = readValue(RegistryHive.CurrentUser, RegistryView.Registry64, virtualKey);
+            // Without legacy virtualization the game never sees the per-user copy, so neither may the launcher.
+            var virtualValue = virtualized ? readValue(RegistryHive.CurrentUser, RegistryView.Registry64, virtualKey) : null;
             AddDirectory(virtualValue);
             if (includeShadowed || virtualValue is null) AddDirectory(readValue(RegistryHive.LocalMachine, view, key));
             AddDirectory(readValue(RegistryHive.CurrentUser, view, key));

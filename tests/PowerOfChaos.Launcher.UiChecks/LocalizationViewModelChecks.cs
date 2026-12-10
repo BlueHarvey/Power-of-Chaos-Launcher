@@ -58,7 +58,7 @@ internal static class LocalizationViewModelChecks
             LauncherText.Current.SetLanguage(expected.Language);
             Require(game.PlayLabel == expected.Play && game.Playtime == expected.Playtime,
                 $"Game label or long playtime differs in {expected.Language}.");
-            RequireNames(changes, nameof(game.Playtime), nameof(game.CollectionMessage), nameof(game.PlayLabel),
+            RequireNames(changes, nameof(game.Playtime), nameof(game.CollectionMessage), nameof(game.BuildNote), nameof(game.PlayLabel),
                 nameof(game.PlayAutomationName), nameof(game.PortraitAutomationName), nameof(game.CollectionAutomationName));
             Require(game.Title == "Joey the Passion" && game.Installation == Installation() && game.Folder == folder
                 && ReferenceEquals(portrait, game.Portrait) && game.CollectionCount == "1/771" && game.CanPlay,

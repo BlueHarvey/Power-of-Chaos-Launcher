@@ -1,6 +1,7 @@
 using Avalonia;
 using System.Runtime.InteropServices;
 using PowerOfChaos.Launcher.Core.Launching;
+using PowerOfChaos.Launcher.Core.Storage;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -17,6 +18,15 @@ internal static class Program
             if (args is not [_, var report]) return 2;
             return ReleasePackageProbe.Run(report, CheckDesktopDependencies);
         }
+        // A local log makes a problem reportable: without it an unexpected error closed the launcher without a trace.
+        AppDomain.CurrentDomain.UnhandledException += (_, error) => LauncherLog.Write("crash",
+            error.ExceptionObject as Exception ?? new InvalidOperationException(error.ExceptionObject?.ToString()));
+        TaskScheduler.UnobservedTaskException += (_, error) =>
+        {
+            LauncherLog.Write("task", error.Exception);
+            error.SetObserved();
+        };
+        LauncherLog.Write("start", $"Power of Chaos Launcher {ReleasePackageProbe.Version}, {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}");
         if (OperatingSystem.IsWindows())
             _ = SetCurrentProcessExplicitAppUserModelID("PowerOfChaos.Launcher.Desktop");
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);

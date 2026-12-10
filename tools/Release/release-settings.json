@@ -9,7 +9,7 @@
     "win-x64",
     "win-x86"
   ],
-  "sourceRepository": "https://github.com/simonMettler2000/Power-of-Chaos-Launcher",
+  "sourceRepository": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher",
   "notices": [
     {
       "length": 1096,
@@ -31,7 +31,7 @@
       "name": "CorrespondingSource-libgifcodec-d06d2a6.zip",
       "length": 63573,
       "sha256": "5b8d412a6be737372109378c74c8d726aca7462bb685c6e556410cc00c82ba59",
-      "url": "https://github.com/simonMettler2000/Power-of-Chaos-Launcher/releases/download/v0.2.0/CorrespondingSource-libgifcodec-d06d2a6.zip"
+      "url": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/download/v0.2.0/CorrespondingSource-libgifcodec-d06d2a6.zip"
     },
     {
       "length": 1129,
@@ -178,20 +178,20 @@
     "name": "PowerOfChaosLauncher-display-components-v1.zip",
     "length": 256275,
     "sha256": "bae9009322889343d17eb6e81dfdc92662ba2fafd45807def64e43b1ca0d59d9",
-    "url": "https://github.com/simonMettler2000/Power-of-Chaos-Launcher/releases/download/v0.2.0/PowerOfChaosLauncher-display-components-v1.zip"
+    "url": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/download/v0.2.0/PowerOfChaosLauncher-display-components-v1.zip"
   },
   "hdComponentsProfile": "hd-card-artwork-v2",
   "hdComponentBundle": {
     "name": "PowerOfChaosLauncher-hd-card-components-v2.2.zip",
     "length": 313527,
     "sha256": "b17a69b0f25a1126528db488eefce9635eb3ccd6b2d9b89844420ea2d7d23ba1",
-    "url": "https://github.com/simonMettler2000/Power-of-Chaos-Launcher/releases/download/hd-card-components-v2.2/PowerOfChaosLauncher-hd-card-components-v2.2.zip"
+    "url": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/download/hd-card-components-v2.2/PowerOfChaosLauncher-hd-card-components-v2.2.zip"
   },
   "gameplayComponentsProfile": "gameplay-v1",
   "gameplayComponentBundle": {
     "name": "PowerOfChaosLauncher-gameplay-components-v1.zip",
     "length": 71225,
     "sha256": "8d05af7d4f07bd395e15d0cdc15e2467e6ceef0843641e7f0f0fe2739614156d",
-    "url": "https://github.com/simonMettler2000/Power-of-Chaos-Launcher/releases/download/gameplay-components-v1/PowerOfChaosLauncher-gameplay-components-v1.zip"
+    "url": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/download/gameplay-components-v1/PowerOfChaosLauncher-gameplay-components-v1.zip"
   }
 }

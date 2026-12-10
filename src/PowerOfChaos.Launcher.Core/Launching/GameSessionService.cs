@@ -4,7 +4,11 @@ using PowerOfChaos.Launcher.Core.Collections;
 
 namespace PowerOfChaos.Launcher.Core.Launching;
 
-public sealed record LaunchResult(bool Success, string? Error = null, string? Notice = null);
+public sealed record LaunchResult(bool Success, string? Error = null, string? Notice = null)
+{
+    /// <summary>The options the game was started with, such as "-speedy -Leng". For diagnostics only.</summary>
+    public string? Options { get; init; }
+}
 
 public interface IGameProcess : IDisposable
 {
@@ -77,6 +81,9 @@ public sealed class GameSessionService : IAsyncDisposable
         = ExternalCardTools.InspectJoeyAsync;
     internal Func<GameInstallation, CancellationToken, Task<EditedJoeyLoader?>> ReadEditedJoeyLoaderAsync { get; init; }
         = ExternalCardTools.ReadEditedJoeyLoaderAsync;
+    /// <summary>Reads the Windows compatibility settings stored for an installed executable. Tests supply their own.</summary>
+    internal Func<string, string?> ReadCompatibilityLayers { get; init; }
+        = executable => OperatingSystem.IsWindows() ? WindowsCompatibilityLayers.Read(executable) : null;
     public string? LastWarning { get; private set; }
     public bool IsRunning(string gameId) => _active?.GameId == gameId;
     public bool IsModdedJoeyRunning => _active?.ProfileId == PlayerProfiles.ModdedId;
@@ -102,20 +109,28 @@ public sealed class GameSessionService : IAsyncDisposable
 
     public Task<LaunchResult> LaunchAsync(GameInstallation installation, LauncherSettings settings,
         CancellationToken cancellationToken = default, HdWindowPlacement? hdWindow = null)
-        => LaunchCoreAsync(installation, settings, cancellationToken, hdWindow);
+    {
+        ArgumentNullException.ThrowIfNull(installation);
+        return LaunchCoreAsync(installation, settings, cancellationToken, hdWindow);
+    }
 
     public Task<LaunchResult> LaunchModdedJoeyAsync(LauncherSettings settings,
         CancellationToken cancellationToken = default) => LaunchCoreAsync(null, settings, cancellationToken, null);
 
-    private async Task<LaunchResult> LaunchCoreAsync(GameInstallation? installation, LauncherSettings settings,
+    /// <summary>What a launch needs once its files are ready: the process, whose progress it is, and what to tell the player.</summary>
+    private sealed record PreparedLaunch(ProcessStartInfo Plan, string ProfileId, string? Notice, ModdedSaveSetup? ModdedSetup);
+
+    /// <param name="requested">The stock installation to start, or null for the registered Modded Joey folder.</param>
+    private async Task<LaunchResult> LaunchCoreAsync(GameInstallation? requested, LauncherSettings settings,
         CancellationToken cancellationToken, HdWindowPlacement? hdWindow)
     {
         // Capture before the first await, including when another launch owns the gate.
-        var modded = installation is null;
+        var modded = requested is null;
         var editedDirectory = settings.ModdedJoeyDirectory;
         var editedSave = settings.ModdedJoeySavePath;
         var editedMods = settings.GetModdedJoeyMods();
-        var unpacked = installation?.IsUnpacked == true;
+        var gameLanguage = settings.PreferredGameLanguage;
+        var unpacked = requested?.IsUnpacked == true;
         var configuredGames = settings.Installations.ToArray();
         var options = new GameModOptions(settings.SkipSplashScreens, settings.SkipCharacterInteractions,
             settings.RestoreOriginalAspectRatio, settings.HdCardArtwork,
@@ -152,6 +167,7 @@ public sealed class GameSessionService : IAsyncDisposable
         ModdedSaveSetup? moddedSetup = null;
         UnpackedSaveOwnership.Session? unpackedSave = null;
         string? notice = null;
+        string? startedWith = null;
         IAsyncDisposable? collectionLease = null;
         try
         {
@@ -159,7 +175,8 @@ public sealed class GameSessionService : IAsyncDisposable
             enteredGate = true;
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_active is not null) return new(false, "Close the running game before launching another.");
-            if (installation is null)
+            GameInstallation installation;
+            if (requested is null)
             {
                 if (_profiles is null || !OperatingSystem.IsWindows() || editedDirectory is null)
                     return new(false, "Choose an edited Joey folder on Windows first.");
@@ -167,53 +184,40 @@ public sealed class GameSessionService : IAsyncDisposable
             }
             else
             {
-                if (ExternalCardTools.MatchesJoeyFolder(installation, editedDirectory) || ExternalCardTools.HasEditedJoeyLayout(installation))
+                if (ExternalCardTools.MatchesJoeyFolder(requested, editedDirectory) || ExternalCardTools.HasEditedJoeyLayout(requested))
                     return new(false, "Use Play Modded Joey for the edited game folder.");
-                _ = LaunchPlan.Create(installation, launchSettings); // Validate installed files before cache work.
+                _ = LaunchPlan.Create(requested, launchSettings); // Validate installed files before cache work.
+                installation = requested;
             }
             installations = new[] { installation }.Concat(configuredGames).DistinctBy(game => game.GameId).ToArray();
             collectionLease = await _temporaryCollections.AcquireSessionLeaseAsync(installations,
                 preparationCancellation.Token, requireTemporaryOff: modded || unpacked);
-            string profileId;
-            ProcessStartInfo plan;
+            PreparedLaunch prepared;
             if (modded)
-            {
-                _profiles!.Recover(installations);
-                moddedSetup = _profiles.PrepareModdedJoey(installation, installations, editedSave);
-                var workingDirectory = Path.GetDirectoryName(installation.ExecutablePath)!;
-                var editedOptions = new GameModOptions(editedMods.SkipSplashScreens, editedMods.SkipCharacterInteractions);
-                var executable = installation.ExecutablePath;
-                if (moddedSetup is not null)
-                    notice = editedOptions.BinaryModsEnabled
-                        ? "Modded Joey is setting up its save. Quit the game normally to finish setup. The startup skips can apply on the next launch."
-                        : "Modded Joey is setting up its save. Quit the game normally to finish setup.";
-                else if (editedOptions.BinaryModsEnabled)
-                {
-                    if (ExternalCardTools.HasOtherLaunchDlls(workingDirectory))
-                        notice = "Modded Joey kept its own DLL setup. Only Speedy mode can be added to this setup.";
-                    else
-                    {
-                        var loader = await ReadEditedJoeyLoaderAsync(installation, preparationCancellation.Token);
-                        if (loader is null)
-                            notice = "Modded Joey launched with its own loader. This loader version supports Speedy mode only.";
-                        else executable = await _preparer.PrepareExecutableAsync(installation,
-                            editedOptions with { EditedLoader = loader }, preparationCancellation.Token);
-                    }
-                }
-                plan = LaunchPlan.CreateEditedJoey(installation, executable, editedMods.SpeedyMode);
-                profileId = PlayerProfiles.ModdedId;
-            }
+                prepared = await PrepareModdedJoeyAsync(installation, installations, editedMods, editedSave, preparationCancellation.Token);
             else
             {
-                profileId = _profiles?.Read().ActiveId ?? PlayerProfiles.BaseId;
-                if (unpacked && profileId != PlayerProfiles.BaseId)
-                    return new(false, "Select Player to launch this unpacked game. Separate profiles are unavailable for this layout.");
-                if (unpacked && options.AnyEnabled)
-                    notice = "This unpacked game started with its own files. Launcher patch mods are unavailable for this layout.";
-                var executable = unpacked ? installation.ExecutablePath
-                    : await _preparer.PrepareExecutableAsync(installation, options, preparationCancellation.Token);
-                plan = LaunchPlan.CreatePrepared(installation, launchSettings, executable);
+                var (stock, refusal) = await PrepareStockGameAsync(installation, launchSettings, options, preparationCancellation.Token);
+                if (stock is null) return new(false, refusal);
+                prepared = stock;
             }
+            var plan = prepared.Plan;
+            var profileId = prepared.ProfileId;
+            notice = prepared.Notice;
+            moddedSetup = prepared.ModdedSetup;
+            // The games choose their text language from a built-in launch option, exactly as with -speedy.
+            // It is passed only when this installation carries that language's text tables.
+            var languageOption = await Task.Run(() => GameLanguageOption.For(installation, gameLanguage, preparationCancellation.Token),
+                preparationCancellation.Token);
+            if (languageOption is not null) plan.ArgumentList.Add(languageOption);
+            startedWith = string.Join(' ', plan.ArgumentList.Where(argument => argument.StartsWith('-')));
+            // Windows keeps compatibility settings by executable path; a private copy would otherwise start without them.
+            // A copy with a display component is left alone: that component replaces the game's own display code, and
+            // the settings Windows stores for old display modes (it adds them by itself) must not reach it.
+            var displayComponent = !modded && (launchSettings.RestoreOriginalAspectRatio || launchSettings.HdCardArtwork
+                || launchSettings.PlayWindowed);
+            if (OperatingSystem.IsWindows() && !displayComponent)
+                WindowsCompatibilityLayers.Apply(plan, installation.ExecutablePath, ReadCompatibilityLayers);
             if (unpacked)
             {
                 _profiles?.Recover(installations);
@@ -282,7 +286,60 @@ public sealed class GameSessionService : IAsyncDisposable
             if (enteredGate) _gate.Release();
         }
         NotifyChanged();
-        return new(true, Notice: notice);
+        return new(true, Notice: notice) { Options = startedWith };
+    }
+
+    /// <summary>
+    /// The edited Joey folder keeps its own loader and working directory. Its first launch lets the game create
+    /// its save; after that the startup skips go into a private copy when the loader is one the launcher knows.
+    /// Call under the shared game lease.
+    /// </summary>
+    private async Task<PreparedLaunch> PrepareModdedJoeyAsync(GameInstallation installation,
+        IReadOnlyList<GameInstallation> installations, EditedJoeyOptions mods, string? selectedSave, CancellationToken cancellationToken)
+    {
+        _profiles!.Recover(installations);
+        var setup = _profiles.PrepareModdedJoey(installation, installations, selectedSave);
+        var workingDirectory = Path.GetDirectoryName(installation.ExecutablePath)!;
+        var options = new GameModOptions(mods.SkipSplashScreens, mods.SkipCharacterInteractions);
+        var executable = installation.ExecutablePath;
+        string? notice = null;
+        if (setup is not null)
+            notice = options.BinaryModsEnabled
+                ? "Modded Joey is setting up its save. Quit the game normally to finish setup. The startup skips can apply on the next launch."
+                : "Modded Joey is setting up its save. Quit the game normally to finish setup.";
+        else if (options.BinaryModsEnabled)
+        {
+            if (ExternalCardTools.HasOtherLaunchDlls(workingDirectory))
+                notice = "Modded Joey kept its own DLL setup. Only Speedy mode can be added to this setup.";
+            else
+            {
+                var loader = await ReadEditedJoeyLoaderAsync(installation, cancellationToken);
+                if (loader is null)
+                    notice = "Modded Joey launched with its own loader. This loader version supports Speedy mode only.";
+                else executable = await _preparer.PrepareExecutableAsync(installation, options with { EditedLoader = loader }, cancellationToken);
+            }
+        }
+        return new(LaunchPlan.CreateEditedJoey(installation, executable, mods.SpeedyMode), PlayerProfiles.ModdedId, notice, setup);
+    }
+
+    /// <summary>
+    /// A stock game runs on the active profile. A packed installation gets a verified private copy for its mods;
+    /// an unpacked one starts with its own files. A null launch carries the reason nothing can start.
+    /// </summary>
+    private async Task<(PreparedLaunch? Launch, string? Refusal)> PrepareStockGameAsync(GameInstallation installation,
+        LauncherSettings launchSettings, GameModOptions options, CancellationToken cancellationToken)
+    {
+        var profiles = _profiles?.Read();
+        var profileId = profiles?.ActiveId ?? PlayerProfiles.BaseId;
+        if (installation.IsUnpacked && profileId != PlayerProfiles.BaseId)
+            return (null, profiles!.Profiles.Any(profile => profile.IsBase)
+                ? "Select Player to launch this unpacked game. Separate profiles are unavailable for this layout."
+                : "Restore the original profile under Profile to launch this unpacked game. Separate profiles are unavailable for this layout.");
+        var notice = installation.IsUnpacked && options.AnyEnabled
+            ? "This unpacked game started with its own files. Launcher patch mods are unavailable for this layout." : null;
+        var executable = installation.IsUnpacked ? installation.ExecutablePath
+            : await _preparer.PrepareExecutableAsync(installation, options, cancellationToken);
+        return (new(LaunchPlan.CreatePrepared(installation, launchSettings, executable), profileId, notice, null), null);
     }
 
     private async Task MonitorAsync(ActiveSession session, CancellationToken cancellationToken)

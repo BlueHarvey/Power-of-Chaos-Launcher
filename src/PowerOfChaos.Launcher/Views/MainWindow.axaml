@@ -185,6 +185,8 @@
                                       Tag="{Binding Installation}" IsEnabled="{Binding CanPlay}" Click="PlayGame_Click"
                                       AutomationProperties.Name="{Binding PlayAutomationName}" />
                             </Grid>
+                            <TextBlock x:Name="SelectedGameBuildNote" Text="{Binding BuildNote}" IsVisible="{Binding HasBuildNote}"
+                                       Classes="quiet" FontSize="12" TextWrapping="Wrap" LineHeight="19" />
                           </StackPanel>
                         </StackPanel>
                       </Border>
@@ -426,6 +428,15 @@
           </StackPanel>
           <StackPanel x:Name="LocationsView" Spacing="18" IsVisible="False">
             <TextBlock Text="{loc:Tr Text='Folders are searched up to six levels deep. Removing a location does not delete your game files.'}" Classes="quiet" LineHeight="22" />
+            <Border Classes="panel" Padding="18">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{loc:Tr Text='Game language'}" Classes="caption" />
+                <ComboBox x:Name="GameLanguageSelector" MinWidth="230" HorizontalAlignment="Left" IsEnabled="False"
+                          SelectionChanged="GameLanguage_SelectionChanged" AutomationProperties.Name="{loc:Tr Text='Game language'}" />
+                <TextBlock Text="{loc:Tr Text='The games show their text in this language when their own files contain it. Voices follow only if you have added an edition with voices in this language; otherwise the default edition’s voices play.'}"
+                           Classes="quiet" FontSize="12" TextWrapping="Wrap" LineHeight="20" />
+              </StackPanel>
+            </Border>
             <StackPanel x:Name="LocationRows" Spacing="12" />
             <StackPanel Orientation="Horizontal" Spacing="10"><Button Content="{loc:Tr Text='Add Game path'}" Classes="primary" Click="AddPath_Click" /><Button x:Name="RescanButton" Content="{loc:Tr Text='Rescan folders'}" Classes="secondary" Click="Rescan_Click" /></StackPanel>
           </StackPanel>
@@ -449,8 +460,11 @@
                   <WrapPanel>
                     <Button x:Name="RenameProfileButton" Classes="secondary" Margin="0,0,8,4"
                             Content="{loc:Tr Text='Rename profile'}" Click="RenameProfile_Click" />
-                    <Button x:Name="CreateProfileButton" Classes="primary" Margin="0,0,0,4"
+                    <Button x:Name="CreateProfileButton" Classes="primary" Margin="0,0,8,4"
                             Content="{loc:Tr Text='Create profile'}" Click="CreateProfile_Click" />
+                    <Button x:Name="RestoreProfileButton" Classes="secondary" Margin="0,0,0,4" IsVisible="False"
+                            Content="{loc:Tr Text='Restore original profile'}" Click="RestoreProfile_Click"
+                            ToolTip.Tip="{loc:Tr Text='Bring back the original profile. It uses the games’ shared save; its launcher playtime starts at zero.'}" />
                   </WrapPanel>
                 </StackPanel>
               </StackPanel>

@@ -204,10 +204,17 @@ internal static class SessionChecks
             using (shared.OpenGate()) profiles.Mount(runnerId, installed, [installed], default);
             var retainedSave = File.ReadAllBytes(Path.Combine(playerData, "profiles", runnerId, "system.dat"));
             File.Delete(live);
-            profiles.RecoverIfNeeded([installed]);
+            // The session left nothing to keep: recovery completes and says so, rather than rolling back without a word.
+            try
+            {
+                profiles.RecoverIfNeeded([installed]);
+                throw new Exception("A session without a readable save was dropped silently.");
+            }
+            catch (InvalidDataException warning) { Check(warning.Message == PlayerProfiles.SessionNotKeptMessage, "The lost session was not explained."); }
             Check(File.ReadAllBytes(live).SequenceEqual(baseSave)
                 && retainedSave.SequenceEqual(File.ReadAllBytes(Path.Combine(playerData, "profiles", runnerId, "system.dat"))),
                 "Recovering a deleted mounted file lost the original or last private save.");
+            profiles.RecoverIfNeeded([installed]);
             var unrelatedSave = Path.Combine(root, "unrelated-system.dat");
             File.WriteAllBytes(unrelatedSave, baseSave);
             try
@@ -231,6 +238,14 @@ internal static class SessionChecks
             Check(!remaining.Profiles.Any(profile => profile.IsBase)
                 && remaining.Active.Name == "Third" && !File.Exists(profiles.PlaytimePath(PlayerProfiles.BaseId))
                 && File.ReadAllBytes(live).SequenceEqual(baseSave), "Deleting the original launcher profile changed the external game save.");
+            // Unpacked games and Temporary all cards need the original profile, so a deleted one can come back.
+            profiles.RestoreBase();
+            profiles.RestoreBase();
+            var restored = profiles.Read();
+            Check(restored.Profiles.Count == remaining.Profiles.Count + 1 && restored.Profiles[0] is { IsBase: true, Name: "Player" }
+                && restored.ActiveId == remaining.ActiveId && File.ReadAllBytes(live).SequenceEqual(baseSave),
+                "Restoring the original profile changed the selection, the other profiles or the game save.");
+            profiles.Delete(PlayerProfiles.BaseId);
             foreach (var profile in remaining.Profiles.Skip(1)) profiles.Delete(profile.Id);
             Expect<InvalidOperationException>(() => profiles.Delete(remaining.ActiveId));
         });

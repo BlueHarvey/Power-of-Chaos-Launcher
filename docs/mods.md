@@ -36,7 +36,9 @@ For a supported input, the launcher changes the initial logo timer and index in 
 
 The executable copy is kept under the launcher's local application-data directory. Game archives remain in their installation, which is used as the working directory. Preparation verifies the original and resulting hashes and refuses an unexpected version or damaged cache. No game executable or binary patch is distributed by this repository.
 
-Binary-only mod copies use a compact `mod-cache/v3/<game>/<SHA256>` directory. The identity includes the game, selected mods and full original/result hashes; every launch still verifies both executable contents. This avoids Windows process-launch failures caused by the previous cache's long nested paths. Old cache directories are left alone. Excessively long custom launch paths are rejected with an explanation before process creation. Launcher messages are selectable with Ctrl+C and have a Copy button for the complete diagnostic.
+Windows stores compatibility settings by executable path, so a private copy would start without the ones set for the installed game. At launch the launcher reads those settings for the installed executable and passes them to the copy through the child process environment. It never writes them, and it leaves out the request to run as administrator. A copy with a display component (Play Windowed, Original aspect ratio, HD card artwork) does not receive them: Windows adds settings for old display modes to these games by itself, and they are meant for the game's own DirectDraw use, which the display component replaces.
+
+Binary-only mod copies use a compact `mod-cache/v3/<game>/<SHA256>` directory. The identity includes the game, selected mods and full original/result hashes; every launch still verifies both executable contents. This avoids Windows process-launch failures caused by the previous cache's long nested paths. A copy that has not been started for a month is removed the next time that game is prepared; folders from older cache layouts and the display caches, which can hold screenshots, are left alone. Excessively long custom launch paths are rejected with an explanation before process creation. Launcher messages are selectable with Ctrl+C and have a Copy button for the complete diagnostic.
 
 ### Verification limits
 
@@ -68,6 +70,12 @@ Automated checks exercise the four combinations with synthetic fixtures and fake
 Tick **Speedy mode** in Mods to pass the built-in `-speedy` option when you next start a game. It applies to Yugi the Destiny, Kaiba the Revenge and Joey the Passion. The option selects the game's faster timing mode, which raises its usual 30 FPS cap to 60. The checked Yugi executable is Version 2.
 
 The setting requires no additional files. It works with both Original aspect ratio and HD card artwork because it passes the same launch argument to the executable selected by those mods. Untick it to launch at the game's default speed.
+
+## Game language
+
+The three executables list six language options beside `-speedy`: `-Leng`, `-Lger`, `-Lfra`, `-Lita`, `-Lspa` and `-Ljpn`. The launcher passes the one for the game language set under **Game locations**, which follows the launcher language unless a fixed one is chosen. It does so only when the installation's data lists that language's card name, card text and dialog tables (`bin#\card_name<code>.bin`, `card_desc`, `dlg_text`); otherwise the game starts in its own language. It is a launch argument like `-speedy`: no executable, archive or registry value is changed, and it applies to every executable revision, supported by the other mods or not.
+
+Voices are not part of this option. They come from the voice archive of the edition that starts; see the README for adding editions. The effect of the option in a running game, including the combination of texts in one language and voices in another, is a manual check under the project's no-execution rule.
 
 ## Play Windowed
 

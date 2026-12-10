@@ -3,6 +3,8 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Data;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using PowerOfChaos.Launcher.Core;
@@ -44,6 +46,8 @@ public partial class MainWindow : Window
     private bool _settingsReady;
     private bool _savingMod;
     private bool _renderingCardLanguage;
+    private bool _renderingGameLanguage;
+    private bool _choosingSource;
     private string _page = "library";
     private Func<string>? _noticeText;
     private string _copyCaption = "Copy";
@@ -129,6 +133,7 @@ public partial class MainWindow : Window
             if (_closed) return;
             _settings = loaded;
             Texts.SetLanguage(_settings.CardLanguage);
+            RenderGameLanguageSelector();
             CollectionSaveInput.Text = _settings.CollectionSavePath;
             ReadProfiles();
             try { _profiles.RecoverIfNeeded(_settings.Installations); }
@@ -187,6 +192,7 @@ public partial class MainWindow : Window
         RescanMenu.IsEnabled = !_busy && _settings.SearchRoots.Count > 0;
         RescanButton.IsEnabled = RescanMenu.IsEnabled;
         foreach (var card in _cards) _ = LoadPortraitAsync(card, _portraitCancellation.Token);
+        foreach (var card in _cards) _ = LoadBuildStatusAsync(card, _portraitCancellation.Token);
         _ = RefreshCollectionAsync();
     }
 
@@ -211,6 +217,16 @@ public partial class MainWindow : Window
         {
             // Artwork is optional: retain a usable game row when it cannot be loaded.
         }
+    }
+
+    private async Task LoadBuildStatusAsync(GameCardViewModel card, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var status = await GameBuildSupport.CheckAsync(card.Installation, cancellationToken);
+            if (!_closed && !cancellationToken.IsCancellationRequested && _cards.Contains(card)) card.SetBuildStatus(status);
+        }
+        catch (OperationCanceledException) { }
     }
 
     private void RefreshPortraitThumbnails()
@@ -266,8 +282,99 @@ public partial class MainWindow : Window
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
             Grid.SetColumn(remove, 1);
             grid.Children.Add(path); grid.Children.Add(remove);
-            LocationRows.Children.Add(new Border { Classes = { "panel" }, Padding = new Avalonia.Thickness(18), Child = grid });
+            var content = new StackPanel { Spacing = 12, Children = { grid } };
+            foreach (var game in _settings.Installations.Where(game => string.Equals(game.DiscoveryRoot, root, PathComparison)))
+                content.Children.Add(EditionRow(game));
+            LocationRows.Children.Add(new Border { Classes = { "panel" }, Padding = new Avalonia.Thickness(18), Child = content });
             remove.Click += async (_, _) => await RemoveLocationAsync(root);
+        }
+    }
+
+    /// <summary>One registered edition of a game with the voice language Play matches it by.</summary>
+    private Control EditionRow(GameInstallation game)
+    {
+        var title = GameCatalog.Get(game.GameId).Title;
+        var detected = new TextBlock { Classes = { "caption" }, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+            IsVisible = !game.VoiceLanguageIsExplicit, Text = DetectedVoiceText(game.VoiceLanguage) };
+        // Another language edition is often another executable revision; say here whether the mods apply to it.
+        var support = new TextBlock { Classes = { "caption" }, FontSize = 11, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        var names = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children =
+            {
+                new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = Path.GetDirectoryName(game.ExecutablePath), Classes = { "caption" }, FontSize = 11,
+                    TextWrapping = TextWrapping.Wrap },
+                detected, support
+            } };
+        _ = FillBuildSupportAsync(game, support);
+        var selector = new ComboBox
+        {
+            MinWidth = 190, VerticalAlignment = VerticalAlignment.Center,
+            ItemsSource = new[] { Texts.Translate("Detect automatically") }
+                .Concat(CardLanguages.All.Select(language => language.DisplayName)).ToArray(),
+            SelectedIndex = game.VoiceLanguageIsExplicit
+                ? CardLanguages.All.ToList().FindIndex(language => language.Id == game.VoiceLanguage) + 1 : 0,
+            IsEnabled = _settingsReady && !_savingMod && !_busy && !_pendingLaunch && !_sessions.AnyRunning
+        };
+        Avalonia.Automation.AutomationProperties.SetName(selector, Texts.Translate("Voice language") + " · " + title);
+        selector.SelectionChanged += async (_, _) => await SetVoiceLanguageAsync(game, selector.SelectedIndex);
+        var label = new TextBlock { Text = Texts.Translate("Voice language"), Classes = { "caption" }, FontSize = 11 };
+        var choice = new StackPanel { Spacing = 4, Children = { label, selector } };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
+        Grid.SetColumn(choice, 1);
+        row.Children.Add(names); row.Children.Add(choice);
+        // An edition added before voices were detected is read now, without changing the saved settings.
+        if (!game.VoiceLanguageIsExplicit && game.VoiceLanguage is null) _ = FillDetectedVoiceAsync(game, detected);
+        return row;
+    }
+
+    private static string DetectedVoiceText(string? language) => language is null
+        ? Texts.Translate("Voice language unknown")
+        : Texts.Format("Detected voices: {0}", CardLanguages.Get(language).DisplayName);
+
+    private async Task FillBuildSupportAsync(GameInstallation game, TextBlock caption)
+    {
+        var status = await GameBuildSupport.CheckAsync(game);
+        if (_closed || GameCardViewModel.BuildNoteFor(status) is not { } note) return;
+        caption.Text = Texts.Translate(note);
+        caption.IsVisible = true;
+    }
+
+    private async Task FillDetectedVoiceAsync(GameInstallation game, TextBlock caption)
+    {
+        var labeled = await Task.Run(() => VoiceLanguageProbe.WithDetectedVoice(game));
+        if (!_closed && labeled.VoiceLanguage is not null) caption.Text = DetectedVoiceText(labeled.VoiceLanguage);
+    }
+
+    private async Task SetVoiceLanguageAsync(GameInstallation game, int selectedIndex)
+    {
+        if (_closed || selectedIndex < 0) return;
+        var index = _settings.Installations.FindIndex(candidate =>
+            string.Equals(candidate.ExecutablePath, game.ExecutablePath, PathComparison));
+        if (index < 0) { RenderLocations(); return; }
+        var current = _settings.Installations[index];
+        var updated = selectedIndex == 0
+            ? current with { VoiceLanguage = current.VoiceLanguageIsExplicit ? null : current.VoiceLanguage, VoiceLanguageIsExplicit = false }
+            : current with { VoiceLanguage = CardLanguages.All[selectedIndex - 1].Id, VoiceLanguageIsExplicit = true };
+        if (updated == current) return;
+        if (!_settingsReady || _savingMod || _busy || _pendingLaunch || _sessions.AnyRunning)
+        {
+            RenderLocations();
+            return;
+        }
+        _savingMod = true;
+        RefreshModControls();
+        try
+        {
+            if (selectedIndex == 0) updated = await Task.Run(() => VoiceLanguageProbe.WithDetectedVoice(updated));
+            if (_closed) return;
+            _settings.Installations[index] = updated;
+            if (await SaveSettingsAsync()) Notice("Voice language saved.");
+            else _settings.Installations[index] = current;
+        }
+        finally
+        {
+            EndSaving();
+            if (!_closed) RenderLocations();
         }
     }
 
@@ -394,11 +501,27 @@ public partial class MainWindow : Window
 
     private async void PlayGame_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: GameInstallation installation } || LaunchBlocked) return;
-        var sources = GameSources.ForLanguage(installation, _settings.Installations, _settings.CardLanguage);
-        var selected = sources.Count == 1 ? sources[0]
-            : await new GameSourceDialog(sources).ShowDialog<GameInstallation?>(this);
-        if (selected is not null) await LaunchGameAsync(selected);
+        if (sender is not Button { Tag: GameInstallation shown } || LaunchBlocked || _choosingSource) return;
+        _choosingSource = true;
+        try
+        {
+            var registered = _settings.Installations.ToArray();
+            var language = _settings.PreferredGameLanguage;
+            var fixedLanguage = _settings.GameLanguage is not null;
+            // An installation added before voices were detected has no label yet; its voice archive names it.
+            var labeled = await Task.Run(() => registered.Select(game => VoiceLanguageProbe.WithDetectedVoice(game)).ToArray());
+            if (_closed || LaunchBlocked) return;
+            var primary = labeled.FirstOrDefault(game => string.Equals(game.ExecutablePath, shown.ExecutablePath, PathComparison)) ?? shown;
+            var sources = GameSources.ForLanguage(primary, labeled, language);
+            var selected = sources.Count == 1 ? sources[0]
+                : await new GameSourceDialog(sources).ShowDialog<GameInstallation?>(this);
+            if (selected is null) return;
+            // Only someone who asked for a voice language is told that another one plays:
+            // a fixed game language, or several registered editions of this title.
+            var asked = fixedLanguage || labeled.Count(game => game.GameId == primary.GameId) > 1;
+            await LaunchGameAsync(selected, asked && selected.VoiceLanguage is { } voice && voice != language);
+        }
+        finally { _choosingSource = false; }
     }
 
     private async void PlayModdedJoey_Click(object? sender, RoutedEventArgs e)
@@ -406,7 +529,7 @@ public partial class MainWindow : Window
         if (PlayModdedJoeyButton.IsEnabled) await LaunchGameAsync(null);
     }
 
-    private async Task LaunchGameAsync(GameInstallation? installation)
+    private async Task LaunchGameAsync(GameInstallation? installation, bool voiceFallback = false)
     {
         if (LaunchBlocked || _busy || _closed || _sessions.AnyRunning) return;
         var title = installation is null ? Texts.Translate("Modded Joey") : GameCatalog.Get(installation.GameId).Title;
@@ -422,9 +545,9 @@ public partial class MainWindow : Window
                 : await _sessions.LaunchAsync(installation, _settings, hdWindow: GetHdWindowPlacement());
             ReadProfiles();
             if (!result.Success) { Notice(result.Error ?? "The game could not be started."); return; }
+            LauncherLog.Write("launch", title + (string.IsNullOrEmpty(result.Options) ? " started without options" : " started with " + result.Options));
             await RefreshSessionsAsync();
             var hasWarning = ShowSessionWarning();
-            var voiceFallback = installation?.VoiceLanguage is { } voice && voice != _settings.CardLanguage;
             if (!hasWarning)
             {
                 if (result.Notice is { } notice) Notice(notice);
@@ -545,6 +668,7 @@ public partial class MainWindow : Window
         try { CardLanguageSelector.SelectedItem = CardLanguages.Get(_settings.CardLanguage); }
         finally { _renderingCardLanguage = false; }
         CardLanguageSelector.IsEnabled = SkipSplashScreensCheckBox.IsEnabled;
+        GameLanguageSelector.IsEnabled = SkipSplashScreensCheckBox.IsEnabled && !_sessions.AnyRunning;
         TemporaryAllCardsCheckBox.IsChecked = _temporaryState.Enabled;
         TemporaryAllCardsCheckBox.IsEnabled = SkipSplashScreensCheckBox.IsEnabled && !_sessions.AnyRunning
             && !_temporaryState.RecoveryRequired && _profileSelection.Active.IsBase && OperatingSystem.IsWindows();
@@ -650,15 +774,55 @@ public partial class MainWindow : Window
             ResetGalleryArtwork();
             foreach (var row in _collectionRows.Where(row => row.IsExpanded)) StartGalleryLoad(row);
         }
-        finally
+        finally { EndSaving(); }
+    }
+
+    private void RenderGameLanguageSelector()
+    {
+        _renderingGameLanguage = true;
+        try
         {
-            _savingMod = false;
-            if (!_closed)
+            GameLanguageSelector.ItemsSource = new[] { Texts.Translate("Same as the launcher language") }
+                .Concat(CardLanguages.All.Select(language => language.DisplayName)).ToArray();
+            GameLanguageSelector.SelectedIndex = CardLanguages.All.ToList()
+                .FindIndex(language => language.Id == _settings.GameLanguage) + 1;
+        }
+        finally { _renderingGameLanguage = false; }
+    }
+
+    private async void GameLanguage_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_renderingGameLanguage || GameLanguageSelector.SelectedIndex < 0 || _closed) return;
+        var selected = GameLanguageSelector.SelectedIndex == 0 ? null : CardLanguages.All[GameLanguageSelector.SelectedIndex - 1].Id;
+        var previous = _settings.GameLanguage;
+        if (previous == selected) return;
+        if (!_settingsReady || _savingMod || _pendingLaunch || _busy || _sessions.AnyRunning)
+        {
+            RenderGameLanguageSelector();
+            return;
+        }
+        _settings.GameLanguage = selected;
+        _savingMod = true;
+        RefreshModControls();
+        try
+        {
+            if (!await SaveSettingsAsync())
             {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
+                _settings.GameLanguage = previous;
+                Notice("The language could not be saved. Your previous selection was kept.");
+                if (!_closed) RenderGameLanguageSelector();
             }
         }
+        finally { EndSaving(); }
+    }
+
+    /// <summary>Ends an exclusive settings change: controls come back, and a close requested meanwhile goes ahead.</summary>
+    private void EndSaving()
+    {
+        _savingMod = false;
+        if (_closed) return;
+        RefreshModControls();
+        if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
     }
 
     private enum ModSelection { SkipSplashScreens, SkipCharacterInteractions, SpeedyMode, PlayWindowed, OriginalAspectRatio, HdCardArtwork, NewCardRewards, CustomOpponentDecks }
@@ -732,15 +896,7 @@ public partial class MainWindow : Window
                 if (await SaveSettingsAsync()) NoticeFormat("HD card image folder saved: {0} pictures found.", HdCardImages.Count(located));
                 else _settings.HdCardImageDirectory = previous;
             }
-            finally
-            {
-                _savingMod = false;
-                if (!_closed)
-                {
-                    RefreshModControls();
-                    if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-                }
-            }
+            finally { EndSaving(); }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -818,15 +974,7 @@ public partial class MainWindow : Window
                 Notice("The mod setting could not be saved. Your previous selection was kept.");
             }
         }
-        finally
-        {
-            _savingMod = false;
-            if (!_closed)
-            {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-            }
-        }
+        finally { EndSaving(); }
     }
 
     private async Task<bool> SaveSettingsAsync()
@@ -846,10 +994,25 @@ public partial class MainWindow : Window
     }
 
     private void Notice(string message)
-        => NoticeRendered(() => Texts.Translate(message));
+    {
+        LauncherLog.Write("notice", message);
+        NoticeRendered(() => Texts.Translate(message));
+    }
 
     private void NoticeFormat(string template, params object?[] args)
-        => NoticeRendered(() => Texts.Format(template, args));
+    {
+        // The log keeps the English wording whatever language the launcher shows.
+        LauncherLog.Write("notice", template + (args.Length == 0 ? "" : " | " + string.Join(" | ",
+            args.Select(value => value is LocalizedTextArgument argument ? argument.English : value?.ToString()))));
+        NoticeRendered(() => Texts.Format(template, args));
+    }
+
+    /// <summary>Called for an error no handler expected. Its details are already in the launcher log.</summary>
+    internal void ReportUnexpectedError()
+    {
+        if (_closed) return;
+        NoticeRendered(() => Texts.Format("An unexpected error occurred. The details were saved to {0}", LauncherLog.FilePath));
+    }
 
     private void NoticeRendered(Func<string> render)
     {
@@ -900,6 +1063,7 @@ public partial class MainWindow : Window
         RefreshHdArtworkPathLabel();
         CollectionStatus.Text = Texts.Translate(_collectionStatusEnglish);
         CollectionSaveSource.Content = _collectionSaveName ?? Texts.Translate("Automatic location");
+        RenderGameLanguageSelector();
         RenderLocations();
         if (_settingsReady && _profilesReadable) _ = RefreshSessionsAsync();
         _ = RefreshProfileStatsAsync();
@@ -1123,15 +1287,7 @@ public partial class MainWindow : Window
         {
             if (!_closed) SetCollectionStatus("This save path is not valid.");
         }
-        finally
-        {
-            _savingMod = false;
-            if (!_closed)
-            {
-                RefreshModControls();
-                if (_closeWhenIdle && !_sessions.AnyRunning && !_pendingLaunch) Close();
-            }
-        }
+        finally { EndSaving(); }
     }
     private void Locations_Click(object? sender, RoutedEventArgs e) { RenderLocations(); ShowPage("locations"); }
     private void About_Click(object? sender, RoutedEventArgs e) => ShowPage("about");

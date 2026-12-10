@@ -49,6 +49,12 @@ public sealed class LauncherSettings
     public string? ModdedJoeySavePath { get; set; }
     public EditedJoeyOptions? ModdedJoeyMods { get; set; }
     public string CardLanguage { get; set; } = "en";
+    /// <summary>The edition language Play asks for. Null follows the launcher language.</summary>
+    public string? GameLanguage { get; set; }
+
+    /// <summary>The voice language Play looks for among the registered editions of a game.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string PreferredGameLanguage => Collections.CardLanguages.Match(GameLanguage?.Trim()) ?? Collections.CardLanguages.Normalize(CardLanguage);
 
     public EditedJoeyOptions GetModdedJoeyMods() => ModdedJoeyMods ?? new(SpeedyMode, SkipSplashScreens, SkipCharacterInteractions);
 }

@@ -310,6 +310,35 @@ internal static class Program
                 RequireCopiedPath(window, location, parent, viaMenu: true);
                 Find<Button>(window, "LibraryNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             });
+            Check("game locations list every edition with its voice language beside a separate game language", () =>
+            {
+                Find<Button>(window, "LocationsNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump(TimeSpan.FromMilliseconds(80));
+                var choices = CardLanguages.All.Count + 1;
+                var gameLanguage = Find<ComboBox>(window, "GameLanguageSelector");
+                Require(gameLanguage.IsEnabled && gameLanguage.ItemCount == choices && gameLanguage.SelectedIndex == 0,
+                    "The game language should follow the launcher language until one is chosen.");
+                ComboBox[] Editions() => Find<StackPanel>(window, "LocationRows").GetVisualDescendants().OfType<ComboBox>().ToArray();
+                Require(Editions().Length == 3 && Editions().All(edition => edition.ItemCount == choices && edition.SelectedIndex == 0),
+                    "Each registered edition should show its voice language, detected automatically by default.");
+                Capture(window, "game-locations.png");
+                string? Saved(Func<JsonNode, JsonNode?> read) =>
+                    read(JsonNode.Parse(File.ReadAllText(Path.Combine(data, "launcher-settings.json")))!)?.GetValue<string>();
+                gameLanguage.SelectedIndex = 2;
+                WaitUntil(() => gameLanguage.IsEnabled && Saved(settings => settings["GameLanguage"]) == "de", "The game language was not saved.");
+                Editions()[0].SelectedIndex = 3;
+                WaitUntil(() => Editions().Length == 3 && Editions()[0].IsEnabled && Editions()[0].SelectedIndex == 3
+                    && Saved(settings => settings["Installations"]![0]!["VoiceLanguage"]) == "fr"
+                    && JsonNode.Parse(File.ReadAllText(Path.Combine(data, "launcher-settings.json")))!["Installations"]![0]!["VoiceLanguageIsExplicit"]!.GetValue<bool>(),
+                    "A chosen voice language was not saved for its edition.");
+                // Back to the defaults, so that the following checks see the same settings as before.
+                Editions()[0].SelectedIndex = 0;
+                WaitUntil(() => Editions().Length == 3 && Editions()[0].IsEnabled && Editions()[0].SelectedIndex == 0
+                    && Saved(settings => settings["Installations"]![0]!["VoiceLanguage"]) is null, "Automatic detection was not restored.");
+                gameLanguage.SelectedIndex = 0;
+                WaitUntil(() => gameLanguage.IsEnabled && Saved(settings => settings["GameLanguage"]) is null, "The game language did not return to the launcher language.");
+                Find<Button>(window, "LibraryNav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            });
 
             dialog = OpenAddPath(window, flyout);
             Check("invalid addition preserves all three existing games", () =>

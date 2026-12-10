@@ -32,3 +32,12 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
       DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false'
+  # The authored gameplay component is native code: compile it and run its own checks against made-up data.
+  # Nothing is downloaded and no game is started. The shipped library stays the pinned, separately released build.
+  gameplay-component:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the gameplay component and run its checks
+        shell: pwsh
+        run: ./tools/GameplayComponent/Build-GameplayComponent.ps1 -WorkDirectory (Join-Path $env:RUNNER_TEMP 'gameplay-component')
