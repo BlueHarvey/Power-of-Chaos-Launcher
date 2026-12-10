@@ -206,9 +206,12 @@ public sealed class GameSessionService : IAsyncDisposable
             notice = prepared.Notice;
             moddedSetup = prepared.ModdedSetup;
             // The games choose their text language from a built-in launch option, exactly as with -speedy.
-            // It is passed only when this installation carries that language's text tables.
-            var languageOption = await Task.Run(() => GameLanguageOption.For(installation, gameLanguage, preparationCancellation.Token),
-                preparationCancellation.Token);
+            // It is passed only when this installation carries that language's text tables. An edited Joey starts
+            // through its own loader, which is known to pass on Speedy mode only, and its tables for other languages
+            // need not hold its custom cards: it keeps its own language.
+            var languageOption = modded ? null
+                : await Task.Run(() => GameLanguageOption.For(installation, gameLanguage, preparationCancellation.Token),
+                    preparationCancellation.Token);
             if (languageOption is not null) plan.ArgumentList.Add(languageOption);
             startedWith = string.Join(' ', plan.ArgumentList.Where(argument => argument.StartsWith('-')));
             // Windows keeps compatibility settings by executable path; a private copy would otherwise start without them.

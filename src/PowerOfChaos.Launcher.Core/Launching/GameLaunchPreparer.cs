@@ -114,7 +114,9 @@ public sealed class GameLaunchPreparer : IGameLaunchPreparer
             // Cross-process ownership prevents concurrent launchers replacing a cache under preparation.
             await using var ownership = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             // The lock file's time records the last use, so that copies nobody starts any more can be removed.
-            File.SetLastWriteTimeUtc(ownership.SafeFileHandle, DateTime.UtcNow);
+            // It is bookkeeping only: where the time cannot be set, the launch goes on and this copy merely looks older.
+            try { File.SetLastWriteTimeUtc(ownership.SafeFileHandle, DateTime.UtcNow); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             PruneUnusedCopies(Path.GetDirectoryName(directory)!, directory);
             // The gameplay files go in first: an executable is only ever published beside a complete, checked set.
             if (gameplay is not null)

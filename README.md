@@ -47,7 +47,7 @@ Open **Profile** above About to create, rename, switch, or delete launcher profi
 
 To switch voices, add each language edition separately. The launcher reads an edition's voice language from the names in its `Voice.dat` or from its unpacked voice folders. **Game locations** lists every edition with its voice language; choose another one there if the detection is wrong.
 
-**Game language** on the same page sets the language of the games. It follows the launcher's language unless you pick a fixed one, so the launcher can be in one language and the games in another. The launcher starts a game with the game's own language option, for example `-Leng`, the same way Speedy mode uses `-speedy`. It does so when that game's data contains the texts of that language; the inspected installations contain all six. No game file is changed.
+**Game language** on the same page sets the language of the games. It follows the launcher's language unless you pick a fixed one, so the launcher can be in one language and the games in another. The launcher starts a game with the game's own language option, for example `-Leng`, the same way Speedy mode uses `-speedy`. It does so when that game's data contains the texts of that language; the inspected installations contain all six. No game file is changed. Modded Joey keeps its own language.
 
 Voices are separate. They change only if you have added an edition whose voices are in that language, which **Play** then starts; if several editions match, choose a folder in the list. Without a matching edition the default edition starts and its installed voices play. How a game behaves with texts in one language and voices in another has not been verified for every title.
 

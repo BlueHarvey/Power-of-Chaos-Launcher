@@ -582,6 +582,12 @@ internal static class SessionChecks
             var stock = Installation(root, "stock", "joey");
             var fixture = await AspectRatioChecks.Fixture.Create(Path.Combine(root, "edited"), "joey");
             var edited = fixture.Game;
+            // The edited data carries English text tables, so a stock game would be started with the language option here.
+            var withText = CollectionFixtures.CardTables();
+            foreach (var table in new[] { "card_name", "card_desc", "dlg_text" }) withText.Add((@"bin#\" + table + "eng.bin", [1]));
+            File.Delete(edited.DataPath);
+            CollectionFixtures.WriteArchive(edited.DataPath, withText);
+            Check(GameLanguageOption.For(edited, "en") == "-Leng", "The edited fixture does not carry the language tables.");
             var folder = Path.GetDirectoryName(edited.ExecutablePath)!;
             var sourceLoader = Path.Combine(folder, ExternalCardTools.LoaderFileName);
             var loaderBytes = SplashChecks.SyntheticImage();
@@ -659,8 +665,9 @@ internal static class SessionChecks
                 var result = await sessions.LaunchModdedJoeyAsync(settings);
                 Check(result.Success, result.Error ?? "Modded Joey did not start.");
                 var plan = runner.Plan ?? throw new InvalidOperationException("No launch plan.");
+                // The loader is known to pass Speedy mode on and nothing else: no language option reaches an edited Joey.
                 Check(plan.WorkingDirectory == folder && plan.ArgumentList.SequenceEqual(new[] { "-speedy" }),
-                    "The edited working directory or Speedy option was lost.");
+                    "The edited working directory or Speedy option was lost, or another option was added.");
                 if (scenario is "compatible" or "selected-save")
                 {
                     var prepared = Path.GetDirectoryName(plan.FileName)!;
