@@ -265,8 +265,48 @@ internal static class SessionChecks
             await File.WriteAllBytesAsync(Path.Combine(loose, "card_prop.bin"), new byte[expanded.Length * 2]);
             var digest = Convert.ToHexString(SHA256.HashData(image));
             var supported = new SplashProfile("joey", image.Length, digest, digest, []);
-            Check(ExternalCardTools.InspectJoey(folder, [stock], default, supported).ExecutablePath == edited.ExecutablePath,
-                "The editor-compatible game folder was not accepted.");
+            var inspected = ExternalCardTools.InspectJoey(folder, [stock], default, supported);
+            Check(inspected.ExecutablePath == edited.ExecutablePath && inspected.DataPath == edited.DataPath
+                && inspected.VoicePath == edited.VoicePath, "The editor-compatible game folder or its archive spelling changed.");
+            var dataPath = Path.Combine(folder, "DaTa.DaT");
+            var voicePath = Path.Combine(folder, "vOiCe.DaT");
+            foreach (var (before, after) in new[] { (edited.DataPath, dataPath), (edited.VoicePath, voicePath) })
+            {
+                // An intermediate name also exercises case changes on Windows file systems.
+                File.Move(before, before + ".renaming");
+                File.Move(before + ".renaming", after);
+            }
+            var dataBytes = await File.ReadAllBytesAsync(dataPath);
+            var voiceBytes = await File.ReadAllBytesAsync(voicePath);
+            inspected = ExternalCardTools.InspectJoey(folder, [stock], default, supported);
+            Check(inspected.DataPath == dataPath && inspected.VoicePath == voicePath
+                && dataBytes.SequenceEqual(await File.ReadAllBytesAsync(dataPath))
+                && voiceBytes.SequenceEqual(await File.ReadAllBytesAsync(voicePath)),
+                "Archive lookup did not preserve the selected filenames and contents.");
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            Expect<OperationCanceledException>(() => ExternalCardTools.InspectJoey(folder, [stock], cancelled.Token, supported));
+            if (!File.Exists(Path.Combine(folder, "voice.dat")))
+            {
+                var duplicate = Path.Combine(folder, "VOICE.DAT");
+                await File.WriteAllBytesAsync(duplicate, voiceBytes);
+                Expect<InvalidDataException>(() => ExternalCardTools.InspectJoey(folder, [stock], default, supported));
+                File.Delete(duplicate);
+            }
+            var nested = Directory.CreateDirectory(Path.Combine(folder, "nested")).FullName;
+            var nestedData = Path.Combine(nested, "data.dat");
+            File.Move(dataPath, nestedData);
+            Expect<FileNotFoundException>(() => ExternalCardTools.InspectJoey(folder, [stock], default, supported));
+            File.Move(nestedData, dataPath);
+            if (!OperatingSystem.IsWindows())
+            {
+                var outsideVoice = Path.Combine(root, "outside-voice.dat");
+                File.Move(voicePath, outsideVoice);
+                File.CreateSymbolicLink(voicePath, outsideVoice);
+                Expect<InvalidDataException>(() => ExternalCardTools.InspectJoey(folder, [stock], default, supported));
+                File.Delete(voicePath);
+                File.Move(outsideVoice, voicePath);
+            }
             expanded[0] ^= 1;
             await File.WriteAllBytesAsync(idsPath, expanded);
             Expect<InvalidDataException>(() => ExternalCardTools.InspectJoey(folder, [stock], default, supported));

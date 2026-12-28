@@ -23,6 +23,8 @@ AUTHORED_NATIVE_TOOLS = {
     'tools/DisplayProbe/Build-DisplayProbe.ps1',
     'tools/DisplayProbe/Run-DisplayProbe.ps1',
     'tools/HdCards/Build-HdComponent.ps1',
+    'tools/HdCards/tests/card_bitmap_test.c',
+    'tools/HdCards/tests/Test-CardBitmaps.ps1',
     'tools/HdCards/src/pochd.h',
     'tools/HdCards/src/pochd_cards.c',
     'tools/HdCards/src/pochd_game.c',
