@@ -105,16 +105,30 @@ static BYTE* read_entry(HANDLE file, const ENTRY* entry, DWORD limit)
 
 /* ---- signatures ---- */
 /* Average colour per grid cell of a 24-bit bottom-up bitmap, quantised the way a 16-bit surface holds it. */
-static BOOL signature_from_bmp(const BYTE* bmp, DWORD size, int width, int height, BYTE* signature)
+static BOOL signature_from_bmp(const BYTE* bmp, DWORD size, int expected_width, int height, BYTE* signature)
 {
     DWORD sums[GRID_CELLS][3];
     DWORD counts[GRID_CELLS];
-    DWORD data_offset;
-    int row_bytes = (width * 3 + 3) & ~3, x, y, c;
-    if (size < 54 || bmp[0] != 'B' || bmp[1] != 'M') return FALSE;
-    data_offset = *(const DWORD*)(bmp + 10);
-    if (*(const LONG*)(bmp + 18) != width || *(const LONG*)(bmp + 22) != height || *(const WORD*)(bmp + 28) != 24
-        || *(const DWORD*)(bmp + 30) != 0 || data_offset > size || size - data_offset < (DWORD)(row_bytes * height)) return FALSE;
+    BITMAPFILEHEADER file_header;
+    BITMAPINFOHEADER info;
+    DWORD data_offset, pixel_bytes;
+    int width, row_bytes, x, y, c;
+    if (!bmp || !signature || size < sizeof(file_header) + sizeof(info) || bmp[0] != 'B' || bmp[1] != 'M') return FALSE;
+    if (!((expected_width == BIG_W && height == BIG_H) || (expected_width == MINI_W && height == MINI_H))) return FALSE;
+    memcpy(&file_header, bmp, sizeof(file_header));
+    memcpy(&info, bmp + sizeof(file_header), sizeof(info));
+    data_offset = file_header.bfOffBits;
+    if (info.biSize < sizeof(info) || info.biSize > size - sizeof(file_header)
+        || data_offset > size || data_offset < sizeof(file_header) + info.biSize
+        || (info.biWidth != expected_width && info.biWidth != expected_width - 1) || info.biHeight != height
+        || info.biPlanes != 1 || info.biBitCount != 24 || info.biCompression != BI_RGB) return FALSE;
+    /* A few archive cards are one pixel narrower. Measure their actual pixels and padded rows. */
+    width = (int)info.biWidth;
+    row_bytes = (width * 3 + 3) & ~3;
+    pixel_bytes = (DWORD)(row_bytes * height); /* The supported dimensions above bound both products. */
+    if (size - data_offset < pixel_bytes || file_header.bfSize > size || file_header.bfSize < data_offset
+        || file_header.bfSize - data_offset < pixel_bytes
+        || (info.biSizeImage && (info.biSizeImage < pixel_bytes || info.biSizeImage > file_header.bfSize - data_offset))) return FALSE;
     memset(sums, 0, sizeof(sums));
     memset(counts, 0, sizeof(counts));
     for (y = 0; y < height; y++)
