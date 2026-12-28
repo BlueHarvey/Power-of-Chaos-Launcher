@@ -3,6 +3,49 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  hd-card-native-regression:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and run synthetic card bitmap regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'vswhere is required.' }
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($visualStudio)) { throw 'Visual Studio x86 C++ tools were not found.' }
+          $toolset = Get-ChildItem -LiteralPath (Join-Path $visualStudio 'VC\Tools\MSVC') -Directory |
+            Where-Object {
+              $_.Name -match '^\d+\.\d+\.\d+$' -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\Hostx64\x86\cl.exe') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\Hostx64\x86\link.exe') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\Hostx64\x86\c1.dll') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'include\vcruntime.h') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'lib\x86\libcmt.lib') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'lib\x86\libvcruntime.lib') -PathType Leaf)
+            } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1
+          if ($null -eq $toolset) { throw 'A complete installed x86 MSVC toolset was not found.' }
+          $sdkDirectory = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+          $sdk = Get-ChildItem -LiteralPath (Join-Path $sdkDirectory 'Include') -Directory |
+            Where-Object {
+              $_.Name -match '^\d+\.\d+\.\d+\.\d+$' -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'um\windows.h') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'ucrt\stdio.h') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $_.FullName 'shared\sdkddkver.h') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $sdkDirectory "Lib\$($_.Name)\um\x86\kernel32.lib") -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $sdkDirectory "Lib\$($_.Name)\ucrt\x86\libucrt.lib") -PathType Leaf)
+            } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1
+          if ($null -eq $sdk) { throw 'A complete installed Windows SDK for x86 was not found.' }
+          $outputDirectory = Join-Path $env:RUNNER_TEMP ('poc-card-bitmaps-' + [guid]::NewGuid().ToString('N'))
+          Write-Host "Native regression uses MSVC $($toolset.Name) and Windows SDK $($sdk.Name)."
+          & ./tools/HdCards/tests/Test-CardBitmaps.ps1 -OutputDirectory $outputDirectory -VisualStudioDirectory $visualStudio -ToolsetVersion $toolset.Name -WindowsSdkDirectory $sdkDirectory -WindowsSdkVersion $sdk.Name
   launcher:
     strategy:
       fail-fast: false

@@ -36,8 +36,7 @@ public static class ExternalCardTools
         if (stockGames.Any(game => Overlaps(root, Path.GetDirectoryName(game.ExecutablePath)!)))
             throw new InvalidOperationException("Choose a separate edited Joey folder outside the installed games.");
         var executable = Path.Combine(root, GameCatalog.Get("joey").ExecutableName);
-        var data = Path.Combine(root, "data.dat");
-        var voice = Path.Combine(root, "voice.dat");
+        var (data, voice) = FindArchives(root, token);
         using (var file = ReadPe(executable, isDll: false, x86: true))
         {
             var build = supportedBuild ?? GameModProfiles.Profiles.First(profile => profile.GameId == "joey");
@@ -118,6 +117,29 @@ public static class ExternalCardTools
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return true;
         }
         return File.Exists(Path.Combine(bin, "card_id.bin"));
+    }
+
+    private static (string Data, string Voice) FindArchives(string directory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        TemporaryCollectionService.RequireOrdinary(directory);
+        var archives = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var enumerated = 0;
+        // The game ships Voice.dat; preserve the actual spelling on case-sensitive file systems.
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+        {
+            token.ThrowIfCancellationRequested();
+            if (++enumerated > 20000)
+                throw new InvalidDataException("The edited Joey folder contains too many entries.");
+            var name = Path.GetFileName(entry);
+            if (!name.Equals("data.dat", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("voice.dat", StringComparison.OrdinalIgnoreCase)) continue;
+            TemporaryCollectionService.RequireOrdinary(entry);
+            if (!archives.TryAdd(name, entry))
+                throw new InvalidDataException("The edited Joey folder contains archive filenames that differ only by letter case.");
+        }
+        return (archives.GetValueOrDefault("data.dat", Path.Combine(directory, "data.dat")),
+            archives.GetValueOrDefault("voice.dat", Path.Combine(directory, "voice.dat")));
     }
 
     private static bool Overlaps(string first, string second) =>
