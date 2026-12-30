@@ -182,10 +182,10 @@
   },
   "hdComponentsProfile": "hd-card-artwork-v2",
   "hdComponentBundle": {
-    "name": "PowerOfChaosLauncher-hd-card-components-v2.3.zip",
-    "length": 313694,
-    "sha256": "ebf2d1a4144c59d0d8a0e214c947ba60ee02318169f36e4a19a062f49675e3f7",
-    "url": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/download/hd-card-components-v2.3/PowerOfChaosLauncher-hd-card-components-v2.3.zip"
+    "name": "PowerOfChaosLauncher-hd-card-components-v2.4.zip",
+    "length": 314488,
+    "sha256": "a36114c5b9576926b1201c4072a1247956dc6aedf9c28bfec684aa58d62e03b0",
+    "url": "https://github.com/BlueHarvey/Power-of-Chaos-Launcher/releases/download/hd-card-components-v2.4/PowerOfChaosLauncher-hd-card-components-v2.4.zip"
   },
   "gameplayComponentsProfile": "gameplay-v1",
   "gameplayComponentBundle": {
