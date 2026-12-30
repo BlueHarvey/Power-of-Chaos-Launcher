@@ -15,8 +15,8 @@
   "components": [
     {
       "name": "ddraw.dll",
-      "length": 511488,
-      "sha256": "488df014a72e9d03c06a3b678bc450c908326769117e2878315e5dadfb29b70e"
+      "length": 512512,
+      "sha256": "bf209e34a4573ef760169ba506857af9dac84a2d2ac0f471438157086435cdb2"
     }
   ],
   "shared": {

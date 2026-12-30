@@ -17,6 +17,7 @@ The source is always a card bitmap: the 200x290 preview picture, the 50x72 field
 1. **Hook.** The provider wraps those routines, and two more that draw pictures with their own transparency (`pochd_game.c`). The original routine runs unchanged; the wrapper looks at the destination before and after the call. The executable is recognised by file name and by a hash of the first 48 bytes at each routine's address (FNV-1a, 64 bit); any other revision gets the plain picture. The source holds addresses and hashes only, no game code.
 2. **Recognise.** A source image with card proportions is compared with the card bitmaps in the installation's own `data.dat` (`pochd_cards.c`). Each bitmap is reduced to a small colour grid; the closest grid wins only when it is close and clearly closer than the runner-up. This also yields the orientation, so the game's own rotated and half-size copies need no extra hooks. The archive's card list maps the bitmap name to the card number that names the HD picture file.
    - The reference reader accepts the original 199/200×290 large and 49/50×72 small pictures. It reads each picture's actual width and four-byte-aligned row stride. Metalmorph in Yugi and Kaiba uses the narrower pair; treating all pictures as 200/50 pixels wide excludes both of its references.
+   - When the grid cannot decide, the provider checks a 32×48 sample of RGB565 pixels in upright card coordinates. A single matching fingerprint across all references and possible turns can resolve a close call such as the four Spirit Messages. Native sizes and nearest-neighbour half copies of the even-width originals are supported. Duplicate matches and unknown pictures stay with the game. The HD file count in the log measures filename coverage before any of these checks run.
 3. **Track.** A recognised draw leaves a layer on its destination: which card, where its four corners lie, and the pixels the draw wrote (`pochd_track.c`). Copies from a surface that carries layers, such as the duel side panel, carry them along.
    - A mixing draw is measured instead of assumed: the provider fits `after = card x gain + before x keep` over the drawn area and keeps the layer only when that fit explains the pixels.
    - A quad draw is traced back pixel by pixel into the card. It is believed only when what it left on the target is the card.
@@ -90,7 +91,7 @@ The environment variable `POCHD_DEBUG` sets the same level for one run without t
 
 ## Verification
 
-The native bitmap-reader regression uses authored in-memory BMPs and the production reader. It checks both original width pairs, RGB565 colour signatures, row padding, and malformed or truncated headers without loading a game or provider DLL:
+The native bitmap-reader regression uses authored in-memory BMPs and the production reader. It checks both original width pairs, RGB565 colour signatures, row padding, malformed or truncated headers, tied grids, rotated surfaces, half-size copies and ambiguous fingerprints. It runs without loading a game or provider DLL.
 
 ```powershell
 pwsh -File tools/HdCards/tests/Test-CardBitmaps.ps1 -OutputDirectory C:\PoCBuild\new-bitmap-check

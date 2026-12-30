@@ -22,6 +22,16 @@
 #define MINI_W 50
 #define MINI_H 72
 
+/* A second comparison for cards whose small colour grids are almost identical.
+   Keep fingerprints for the native grid of pixels and the four ways to select
+   one pixel from each 2x2 block in a half-size copy. */
+typedef struct DETAIL
+{
+    int width;
+    ULONGLONG native;
+    ULONGLONG half[4];
+} DETAIL;
+
 typedef struct CARD
 {
     char name[24];                 /* bitmap name without extension, lower case */
@@ -30,6 +40,7 @@ typedef struct CARD
     BOOL has_big, has_mini;
     BYTE big[SIGNATURE_BYTES];
     BYTE mini[SIGNATURE_BYTES];
+    DETAIL big_detail, mini_detail;
     wchar_t* image;                /* HD picture path */
 } CARD;
 
@@ -104,8 +115,10 @@ static BYTE* read_entry(HANDLE file, const ENTRY* entry, DWORD limit)
 }
 
 /* ---- signatures ---- */
+static void detail_from_bmp(const BYTE* pixels, int width, int height, int stride, DETAIL* detail);
+
 /* Average colour per grid cell of a 24-bit bottom-up bitmap, quantised the way a 16-bit surface holds it. */
-static BOOL signature_from_bmp(const BYTE* bmp, DWORD size, int expected_width, int height, BYTE* signature)
+static BOOL signature_from_bmp(const BYTE* bmp, DWORD size, int expected_width, int height, BYTE* signature, DETAIL* detail)
 {
     DWORD sums[GRID_CELLS][3];
     DWORD counts[GRID_CELLS];
@@ -152,7 +165,43 @@ static BOOL signature_from_bmp(const BYTE* bmp, DWORD size, int expected_width, 
         signature[c * 3 + 1] = (BYTE)(sums[c][1] / counts[c]);
         signature[c * 3 + 2] = (BYTE)(sums[c][2] / counts[c]);
     }
+    if (detail) detail_from_bmp(bmp + data_offset, width, height, row_bytes, detail);
     return TRUE;
+}
+
+/* Sample in upright card coordinates. The same points must agree in RGB565,
+   including fine detail such as the letter on a Spirit Message. Row padding
+   and the order in which the game rotated and halved the image do not matter. */
+static ULONGLONG detail_key(const BYTE* pixels, int width, int height, int dx, int dy, BOOL bgr)
+{
+    ULONGLONG key = 14695981039346656037ULL;
+    int i, j;
+    for (j = 0; j < 48; j++)
+    {
+        const BYTE* row = pixels + ((2 * j + 1) * height / 96) * dy;
+        for (i = 0; i < 32; i++)
+        {
+            const BYTE* p = row + ((2 * i + 1) * width / 64) * dx;
+            WORD colour;
+            if (bgr) colour = (WORD)(((p[2] & 248) << 8) | ((p[1] & 252) << 3) | (p[0] >> 3));
+            else memcpy(&colour, p, sizeof(colour));
+            key = (key ^ colour) * 1099511628211ULL;
+        }
+    }
+    return key;
+}
+
+/* Only called after signature_from_bmp has checked the complete pixel extent. */
+static void detail_from_bmp(const BYTE* pixels, int width, int height, int stride, DETAIL* detail)
+{
+    int phase;
+    const BYTE* top = pixels + (height - 1) * stride;
+    detail->width = width;
+    detail->native = detail_key(top, width, height, 3, -stride, TRUE);
+    if (width % 2 == 0)
+        for (phase = 0; phase < 4; phase++)
+            detail->half[phase] = detail_key(top + (phase % 2) * 3 - (phase / 2) * stride,
+                width / 2, height / 2, 6, -2 * stride, TRUE);
 }
 
 static int find_card(const char* name)
@@ -303,8 +352,18 @@ static DWORD WINAPI build_thread(LPVOID unused)
         if (index < 0) continue;
         data = read_entry(file, &entries[i], 1024 * 1024);
         if (!data) continue;
-        if (is_big && signature_from_bmp(data, entries[i].expanded, BIG_W, BIG_H, g_cards[index].big)) { g_cards[index].has_big = TRUE; big++; }
-        if (is_mini && signature_from_bmp(data, entries[i].expanded, MINI_W, MINI_H, g_cards[index].mini)) { g_cards[index].has_mini = TRUE; mini++; }
+        if (is_big && signature_from_bmp(data, entries[i].expanded, BIG_W, BIG_H,
+            g_cards[index].big, &g_cards[index].big_detail))
+        {
+            g_cards[index].has_big = TRUE;
+            big++;
+        }
+        if (is_mini && signature_from_bmp(data, entries[i].expanded, MINI_W, MINI_H,
+            g_cards[index].mini, &g_cards[index].mini_detail))
+        {
+            g_cards[index].has_mini = TRUE;
+            mini++;
+        }
         free(data);
     }
     index_images();
@@ -392,6 +451,51 @@ static int distance(const BYTE* a, const BYTE* b, int limit)
     return total;
 }
 
+/* Keep the ordinary matcher's confidence limits. If it cannot decide, only
+   accept a unique detailed match across all references and both possible turns. */
+static int identify_detail(const WORD* bits, int pitch, int width, int height, int* orientation)
+{
+    BOOL portrait = height > width;
+    int w = portrait ? width : height, h = portrait ? height : width;
+    BOOL mini = h == MINI_H || h == MINI_H / 2;
+    int native_height = mini ? MINI_H : BIG_H, native_width = mini ? MINI_W : BIG_W;
+    BOOL half = h == native_height / 2;
+    const BYTE* origin = (const BYTE*)bits;
+    int dx = portrait ? 2 : pitch, dy = portrait ? pitch : -2;
+    int best = -1, turn = 0, o, i;
+    if (half)
+    {
+        if (w * 2 != native_width) return -1;
+    }
+    else if (h != native_height || (w != native_width && w != native_width - 1)) return -1;
+    if (!portrait) origin += (width - 1) * 2;
+    for (o = 0; o < 2; o++)
+    {
+        ULONGLONG key = detail_key(origin, w, h, dx, dy, FALSE);
+        for (i = 0; i < g_card_count; i++)
+        {
+            const CARD* card = &g_cards[i];
+            const DETAIL* ref = mini ? &card->mini_detail : &card->big_detail;
+            int k;
+            const ULONGLONG* keys = half ? ref->half : &ref->native;
+            int count = half ? 4 : 1;
+            if (!(mini ? card->has_mini : card->has_big) || ref->width != (half ? 2 * w : w)) continue;
+            for (k = 0; k < count; k++)
+                if (keys[k] == key) break;
+            if (k == count) continue;
+            if (best != -1) return -1;
+            best = i;
+            turn = (portrait ? POCHD_ORIENT_0 : POCHD_ORIENT_90) + o * 2;
+        }
+        /* The second turn starts at the opposite corner and walks both axes backwards. */
+        origin += (w - 1) * dx + (h - 1) * dy;
+        dx = -dx;
+        dy = -dy;
+    }
+    if (best >= 0 && orientation) *orientation = turn;
+    return best;
+}
+
 int pochd_cards_identify(const WORD* bits, int pitch_bytes, int width, int height, int* orientation)
 {
     BYTE natural[SIGNATURE_BYTES], oriented[2][SIGNATURE_BYTES];
@@ -427,8 +531,8 @@ int pochd_cards_identify(const WORD* bits, int pitch_bytes, int width, int heigh
         }
     }
     /* Mean error per channel: an exact copy measures about 0-2, a scaled copy a little more, another card far more. */
-    if (best < 0 || best_distance > SIGNATURE_BYTES * 9) return -1;
-    if (second < best_distance * 3 / 2 + SIGNATURE_BYTES * 2) return -1;
+    if (best < 0 || best_distance > SIGNATURE_BYTES * 9 || second < best_distance * 3 / 2 + SIGNATURE_BYTES * 2)
+        return identify_detail(bits, pitch_bytes, width, height, orientation);
     if (orientation) *orientation = best_orientation;
     return best;
 }

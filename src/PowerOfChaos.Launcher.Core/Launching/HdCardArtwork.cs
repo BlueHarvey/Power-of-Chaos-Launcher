@@ -20,7 +20,7 @@ internal static class HdCardArtworkComponents
 
     /// <summary>The provider built from tools/HdCards; the bootstrap and notices are those of the aspect bundle.</summary>
     internal static DisplayComponent Provider { get; } =
-        new("ddraw.dll", 511488, "488df014a72e9d03c06a3b678bc450c908326769117e2878315e5dadfb29b70e", true);
+        new("ddraw.dll", 512512, "bf209e34a4573ef760169ba506857af9dac84a2d2ac0f471438157086435cdb2", true);
 
     internal static IReadOnlyList<DisplayComponent> Required { get; } = Array.AsReadOnly(
         new[] { Provider }.Concat(OriginalAspectRatioComponents.Required.Where(component => component.FileName != "ddraw.dll")).ToArray());

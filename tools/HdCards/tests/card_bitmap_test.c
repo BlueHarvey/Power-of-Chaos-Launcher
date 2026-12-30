@@ -116,7 +116,9 @@ static void valid_bitmap(int width, int height, int seed, DWORD dib_size, DWORD 
     if (zero_image_size) put_dword(bitmap.bytes, 34, 0); /* BI_RGB permits an unspecified image size. */
     memset(actual, 0xCD, sizeof(actual));
     expected_signature(&bitmap, expected);
-    accepted = signature_from_bmp(bitmap.bytes, bitmap.size, height == 290 ? 200 : 50, height, actual);
+    DETAIL detail = { 0 };
+    accepted = signature_from_bmp(bitmap.bytes, bitmap.size, height == 290 ? 200 : 50, height, actual, &detail);
+    check(detail.width == width, "fine signature uses actual width");
     sprintf(name, "%dx%d seed %d DIB %lu gap %lu accepted", width, height, seed, dib_size, gap);
     check(accepted, name);
     sprintf(name, "%dx%d seed %d entire signature equals independent oracle", width, height, seed);
@@ -148,7 +150,9 @@ static void rejected_bytes(const BYTE* bytes, DWORD size, int width, int height,
     guarded = allocation + readable - size;
     if (size) memcpy(guarded, bytes, size);
     memset(actual, 0xCD, sizeof(actual)); memset(untouched, 0xCD, sizeof(untouched));
-    accepted = signature_from_bmp(guarded, size, width, height, actual);
+    DETAIL detail = { 0 };
+    accepted = signature_from_bmp(guarded, size, width, height, actual, &detail);
+    check(!detail.width, "rejected bitmap did not publish a fine signature");
     check(!accepted && memcmp(actual, untouched, sizeof(actual)) == 0, name);
     VirtualFree(allocation, 0, MEM_RELEASE);
 }
@@ -209,9 +213,68 @@ static void malformed_bitmaps(int width, int height)
     rejected_bytes(bitmap.bytes, bitmap.size, expected_width, -1, "negative requested height rejected");
     rejected_bytes(bitmap.bytes, bitmap.size, expected_width, INT_MAX, "huge requested height rejected");
     rejected_bytes(bitmap.bytes, bitmap.size, width, height == 290 ? 72 : 290, "mixed size class rejected");
-    check(!signature_from_bmp(NULL, bitmap.size, expected_width, height, output), "null bitmap rejected");
-    check(!signature_from_bmp(bitmap.bytes, bitmap.size, expected_width, height, NULL), "null output rejected");
+    check(!signature_from_bmp(NULL, bitmap.size, expected_width, height, output, NULL), "null bitmap rejected");
+    check(!signature_from_bmp(bitmap.bytes, bitmap.size, expected_width, height, NULL, NULL), "null output rejected");
     free(bitmap.bytes);
+}
+
+/* Force a grid tie, using the same grid for a pair of different pictures.
+   The detailed comparison must recover both identities and reject duplicates. */
+static void detail_tests(int width, int height)
+{
+    CARD cards[3] = { 0 };
+    BOOL mini = height == MINI_H;
+    int n, phase, turn;
+    g_cards = cards;
+    g_card_count = 2;
+    g_ready = 1;
+    for (n = 0; n < 2; n++)
+    {
+        TEST_BITMAP b = make_bitmap(width, height, n + 7, 108, 13);
+        BYTE* grid = mini ? cards[n].mini : cards[n].big;
+        DETAIL* fine = mini ? &cards[n].mini_detail : &cards[n].big_detail;
+        check(signature_from_bmp(b.bytes, b.size, mini ? MINI_W : BIG_W, height, grid, fine),
+            "fine reference accepted");
+        memset(grid, 128, SIGNATURE_BYTES);
+        cards[n].has_mini = mini;
+        cards[n].has_big = !mini;
+        free(b.bytes);
+    }
+    for (n = 0; n < 2; n++)
+    for (phase = -1; phase < (width % 2 ? 0 : 4); phase++)
+    for (turn = 0; turn < 4; turn++)
+    {
+        int scale = phase < 0 ? 1 : 2;
+        int w = width / scale, h = height / scale;
+        int cols = turn % 2 ? h : w, rows = turn % 2 ? w : h;
+        int stride = cols + 5;
+        WORD* surface = (WORD*)calloc((size_t)stride * rows, sizeof(WORD));
+        int x, y, found, orientation = -1;
+        if (!surface) exit(2);
+        for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+        {
+            BYTE rgb[3];
+            int col = turn == 0 ? x : turn == 1 ? h - 1 - y : turn == 2 ? w - 1 - x : y;
+            int row = turn == 0 ? y : turn == 1 ? x : turn == 2 ? h - 1 - y : w - 1 - x;
+            pixel(x * scale + (scale == 1 ? 0 : phase % 2), y * scale + (scale == 1 ? 0 : phase / 2), n + 7, rgb);
+            surface[row * stride + col] = (WORD)(rgb[0] / 8 * 2048 + rgb[1] / 4 * 32 + rgb[2] / 8);
+        }
+        found = pochd_cards_identify(surface, stride * 2, cols, rows, &orientation);
+        check(found == n && orientation == turn, "grid tie resolved by detail and rotation");
+        cards[2] = cards[n];
+        g_card_count = 3;
+        orientation = -1;
+        found = pochd_cards_identify(surface, stride * 2, cols, rows, &orientation);
+        check(found == -1 && orientation == -1, "duplicate detail remains unresolved");
+        g_card_count = 2;
+        memset(surface, 0, (size_t)stride * rows * sizeof(WORD));
+        check(pochd_cards_identify(surface, stride * 2, cols, rows, NULL) == -1, "unknown surface rejected");
+        free(surface);
+    }
+    g_ready = 0;
+    g_card_count = 0;
+    g_cards = NULL;
 }
 
 int main(int argc, char** argv)
@@ -238,6 +301,8 @@ int main(int argc, char** argv)
         valid_bitmap(50, 72, 83, 40, 13, TRUE);
         malformed_bitmaps(200, 290); malformed_bitmaps(199, 290);
         malformed_bitmaps(50, 72); malformed_bitmaps(49, 72);
+        detail_tests(200, 290); detail_tests(50, 72);
+        detail_tests(199, 290); detail_tests(49, 72);
     }
     printf("%s: %d checks, %d failures%s\n", g_failures ? "FAIL" : "PASS", g_checks, g_failures,
         standard_only ? " (standard-width baseline only)" : "");
